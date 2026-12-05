@@ -141,12 +141,29 @@
   box-shadow: 0 15px 40px rgba(0, 0, 0, 0.8), inset 0 0 20px rgba(122, 18, 37, 0.3);
 }
 
+.glass-panel {
+  background: rgba(7, 7, 9, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(201, 162, 39, 0.28);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+}
+
 .glass-modal {
   background: rgba(4, 4, 5, 0.95);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
   border: 1px solid rgba(201, 162, 39, 0.35);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.9), 0 0 35px rgba(201, 162, 39, 0.15);
+}
+
+/* Hide scrollbars while preserving horizontal/vertical scrolling */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* ==================== BOTONES CLUB ART DÉCO ==================== */

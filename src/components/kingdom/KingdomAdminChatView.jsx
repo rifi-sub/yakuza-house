@@ -1,20 +1,76 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  Search, MessageSquare, User, Crown, RefreshCw, Circle, 
-  ExternalLink, ArrowLeft, Pin, CheckCheck, Clock
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { io } from 'socket.io-client';
+import {
+  Search, MessageSquare, Crown, RefreshCw,
+  ExternalLink, ArrowLeft, Bell, BellOff, Send, AlertTriangle, CheckCircle2
 } from 'lucide-react';
-import { API_BASE, safeFetchJson } from '../../config';
+import { API_BASE, getSocketUrl, safeFetchJson } from '../../config';
 import { KingdomChatBox } from './KingdomChatBox';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  isPushSupported,
+  isIosNonStandalone,
+  getExistingPushSubscription,
+  subscribeToKingdomPush,
+  unsubscribeFromKingdomPush,
+  sendTestKingdomPush
+} from '../../utils/pushNotifications';
 
 export function KingdomAdminChatView({ token, initialSelectedMemberId = null }) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const urlMemberId = searchParams.get('memberId');
+
   const [conversations, setConversations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedMemberId, setSelectedMemberId] = useState(initialSelectedMemberId);
+  const [selectedMemberId, setSelectedMemberId] = useState(
+    urlMemberId || initialSelectedMemberId || null
+  );
 
-  const fetchConversations = async () => {
+  // Estado Web Push Móvil
+  const [pushSupported] = useState(() => isPushSupported());
+  const [iosNeedsInstall] = useState(() => isIosNonStandalone());
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushTesting, setPushTesting] = useState(false);
+  const [pushStatus, setPushStatus] = useState({ type: '', text: '' });
+  const [notifPermission, setNotifPermission] = useState(() =>
+    typeof Notification !== 'undefined' ? Notification.permission : 'default'
+  );
+
+  const selectedMemberIdRef = useRef(selectedMemberId);
+  useEffect(() => {
+    selectedMemberIdRef.current = selectedMemberId;
+  }, [selectedMemberId]);
+
+  // Sincronizar selección automática desde prop o query param ?memberId=
+  useEffect(() => {
+    const targetId = urlMemberId || initialSelectedMemberId;
+    if (targetId) {
+      setSelectedMemberId(targetId);
+    }
+  }, [urlMemberId, initialSelectedMemberId]);
+
+  // Comprobar estado inicial de suscripción Push
+  useEffect(() => {
+    let active = true;
+    if (pushSupported) {
+      getExistingPushSubscription().then((sub) => {
+        if (active) {
+          setPushSubscribed(Boolean(sub));
+          if (typeof Notification !== 'undefined') {
+            setNotifPermission(Notification.permission);
+          }
+        }
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [pushSupported]);
+
+  const fetchConversations = useCallback(async () => {
     if (!token) return;
     try {
       const data = await safeFetchJson(`${API_BASE}/api/kingdom/admin/chat/conversations`, {
@@ -22,25 +78,169 @@ export function KingdomAdminChatView({ token, initialSelectedMemberId = null }) 
       });
       if (Array.isArray(data)) {
         setConversations(data);
-        // Si no hay ninguno seleccionado y estamos en desktop, seleccionar el primero por defecto
-        if (!selectedMemberId && data.length > 0 && window.innerWidth >= 768) {
-          setSelectedMemberId(data[0].memberId);
-        }
+        setSelectedMemberId((prev) => {
+          if (prev) return prev;
+          if (urlMemberId) return urlMemberId;
+          if (initialSelectedMemberId) return initialSelectedMemberId;
+          if (data.length > 0 && window.innerWidth >= 768) {
+            return data[0].memberId;
+          }
+          return null;
+        });
       }
     } catch (err) {
       console.error('[Fetch Conversations Error]:', err);
     } finally {
       setLoading(false);
     }
-  };
+  }, [token, urlMemberId, initialSelectedMemberId]);
 
   useEffect(() => {
     fetchConversations();
     const interval = setInterval(fetchConversations, 15000);
     return () => clearInterval(interval);
-  }, [token]);
+  }, [fetchConversations]);
 
-  const filteredConversations = conversations.filter(c => {
+  // Conexión Socket.io en vivo para actualizar conversaciones y contadores al instante
+  useEffect(() => {
+    if (!token) return;
+
+    const socket = io(getSocketUrl(), {
+      auth: { token },
+      transports: ['websocket', 'polling'],
+      reconnection: true,
+      reconnectionAttempts: 10,
+      reconnectionDelay: 1500
+    });
+
+    const handleIncomingMessage = (payload) => {
+      const msg = payload?.message || payload;
+      const mId = payload?.memberId || msg?.memberId;
+      if (!mId) {
+        fetchConversations();
+        return;
+      }
+
+      setConversations((prev) => {
+        if (!prev.some((c) => c.memberId === mId)) return prev;
+        const updated = prev.map((c) => {
+          if (c.memberId !== mId) return c;
+          const senderRole = msg?.senderRole || payload?.senderRole;
+          const isCurrentlyOpen = selectedMemberIdRef.current === mId && !document.hidden;
+          const nextUnread =
+            typeof payload?.unreadCount === 'number'
+              ? payload.unreadCount
+              : senderRole === 'MEMBER' && !isCurrentlyOpen
+              ? (c.unreadCount || 0) + 1
+              : c.unreadCount || 0;
+
+          return {
+            ...c,
+            lastMessage:
+              msg?.content || msg?.mediaType
+                ? {
+                    ...(c.lastMessage || {}),
+                    ...msg,
+                    content:
+                      msg.content ||
+                      (msg.mediaType ? `[${msg.mediaType}]` : c.lastMessage?.content || ''),
+                    createdAt: msg.createdAt || new Date().toISOString()
+                  }
+                : c.lastMessage,
+            unreadCount: nextUnread
+          };
+        });
+
+        return [...updated].sort((a, b) => {
+          const da = a.lastMessage?.createdAt ? new Date(a.lastMessage.createdAt).getTime() : 0;
+          const db = b.lastMessage?.createdAt ? new Date(b.lastMessage.createdAt).getTime() : 0;
+          return db - da;
+        });
+      });
+
+      fetchConversations();
+    };
+
+    socket.on('chat_notification', handleIncomingMessage);
+    socket.on('new_message', handleIncomingMessage);
+
+    socket.on('unread_count_updated', (data) => {
+      if (data?.memberId !== undefined && typeof data?.unreadCount === 'number') {
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.memberId === data.memberId ? { ...c, unreadCount: data.unreadCount } : c
+          )
+        );
+      } else {
+        fetchConversations();
+      }
+    });
+
+    socket.on('messages_read', ({ memberId: mId, readerRole }) => {
+      if (mId && readerRole === 'ADMIN') {
+        setConversations((prev) =>
+          prev.map((c) => (c.memberId === mId ? { ...c, unreadCount: 0 } : c))
+        );
+      }
+    });
+
+    socket.on('member_status', ({ memberId: mId, online }) => {
+      if (!mId) return;
+      setConversations((prev) =>
+        prev.map((c) => (c.memberId === mId ? { ...c, isOnline: online } : c))
+      );
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [token, fetchConversations]);
+
+  const handleTogglePush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    setPushStatus({ type: '', text: '' });
+    try {
+      if (pushSubscribed) {
+        await unsubscribeFromKingdomPush(token);
+        setPushSubscribed(false);
+        setPushStatus({ type: 'info', text: 'Notificaciones móviles desactivadas en este dispositivo.' });
+      } else {
+        await subscribeToKingdomPush(token);
+        setPushSubscribed(true);
+        setPushStatus({ type: 'success', text: 'Notificaciones móviles activadas correctamente.' });
+      }
+    } catch (err) {
+      setPushStatus({
+        type: 'error',
+        text: err.message || 'No se pudo configurar las notificaciones móviles.'
+      });
+    } finally {
+      if (typeof Notification !== 'undefined') {
+        setNotifPermission(Notification.permission);
+      }
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    if (pushTesting) return;
+    setPushTesting(true);
+    setPushStatus({ type: '', text: '' });
+    try {
+      await sendTestKingdomPush(token);
+      setPushStatus({ type: 'success', text: 'Notificación de prueba enviada.' });
+    } catch (err) {
+      setPushStatus({
+        type: 'error',
+        text: err.message || 'Error al enviar notificación de prueba.'
+      });
+    } finally {
+      setPushTesting(false);
+    }
+  };
+
+  const filteredConversations = conversations.filter((c) => {
     const q = searchTerm.toLowerCase();
     return (
       c.alias?.toLowerCase().includes(q) ||
@@ -49,33 +249,105 @@ export function KingdomAdminChatView({ token, initialSelectedMemberId = null }) 
     );
   });
 
-  const selectedConversation = conversations.find(c => c.memberId === selectedMemberId);
+  const selectedConversation = conversations.find((c) => c.memberId === selectedMemberId);
 
   return (
-    <div className="w-full bg-[#080205] border border-gold-500/25 rounded-2xl overflow-hidden shadow-2xl flex flex-col md:flex-row h-[750px]">
-      
+    <div className="w-full bg-[#080205] border border-gold-500/25 rounded-2xl overflow-hidden shadow-2xl flex flex-col md:flex-row h-[calc(100dvh-13rem)] min-h-[480px] md:h-[750px]">
+
       {/* ========================================================================= */}
       {/* COLUMNA IZQUIERDA: LISTA DE CONVERSACIONES                              */}
       {/* ========================================================================= */}
-      <div className={`w-full md:w-80 lg:w-96 border-r border-gold-500/20 bg-[#0e0409] flex flex-col shrink-0 ${
-        selectedMemberId ? 'hidden md:flex' : 'flex'
+      <div className={`w-full md:w-80 lg:w-96 border-r border-gold-500/20 bg-[#0e0409] flex flex-col shrink-0 min-h-0 ${
+        selectedMemberId ? 'hidden md:flex' : 'flex flex-1 md:flex-initial'
       }`}>
-        
+
         {/* Cabecera de la lista */}
-        <div className="p-4 border-b border-gold-500/20 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <MessageSquare className="w-5 h-5 text-gold-400" />
-              <h2 className="font-brand font-bold text-base text-gold-200">Mensajería del Reino</h2>
+        <div className="p-4 border-b border-gold-500/20 space-y-2.5 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <MessageSquare className="w-5 h-5 text-gold-400 shrink-0" />
+              <h2 className="font-brand font-bold text-base text-gold-200 truncate">Mensajería del Reino</h2>
             </div>
             <button
               onClick={fetchConversations}
               disabled={loading}
-              className="p-1.5 rounded-lg border border-gray-800 text-gray-400 hover:text-gold-300 hover:border-gold-500/40 transition-colors"
+              className="p-1.5 rounded-lg border border-gray-800 text-gray-400 hover:text-gold-300 hover:border-gold-500/40 transition-colors shrink-0"
               title="Actualizar lista de chats"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
+          </div>
+
+          {/* Barra compacta de Notificaciones Push Móvil */}
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={handleTogglePush}
+                disabled={pushBusy || (!pushSupported && !iosNeedsInstall)}
+                className={`flex-1 min-w-0 py-1.5 px-2.5 rounded-lg border text-[11px] font-mono font-bold flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 ${
+                  pushSubscribed
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                    : 'bg-[#170810] border-gold-500/30 text-gold-300 hover:bg-gold-500/10'
+                }`}
+                title={pushSubscribed ? 'Desactivar notificaciones en este dispositivo' : 'Activar notificaciones push en este dispositivo'}
+              >
+                {pushSubscribed ? <Bell className="w-3.5 h-3.5 shrink-0" /> : <BellOff className="w-3.5 h-3.5 shrink-0" />}
+                <span className="truncate">
+                  {pushBusy
+                    ? 'Procesando...'
+                    : pushSubscribed
+                    ? '🔔 Notificaciones Móvil (Activas)'
+                    : '🔔 Notificaciones Móvil'}
+                </span>
+              </button>
+
+              {pushSubscribed && (
+                <button
+                  type="button"
+                  onClick={handleTestPush}
+                  disabled={pushTesting}
+                  className="py-1.5 px-2.5 rounded-lg border border-gold-500/40 bg-gold-500/10 hover:bg-gold-500/20 text-gold-300 text-[11px] font-mono font-bold flex items-center gap-1 transition-colors shrink-0 disabled:opacity-50"
+                  title="Enviar notificación de prueba"
+                >
+                  <Send className="w-3 h-3" />
+                  <span>{pushTesting ? '...' : 'Probar'}</span>
+                </button>
+              )}
+            </div>
+
+            {iosNeedsInstall && (
+              <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[10px] font-mono text-amber-200 leading-snug flex items-start gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  En iOS: pulsa <strong>Compartir</strong> → <strong>“Añadir a pantalla de inicio”</strong> y abre la app desde allí para activar las alertas.
+                </span>
+              </div>
+            )}
+
+            {!iosNeedsInstall && notifPermission === 'denied' && (
+              <div className="p-2 rounded-lg bg-red-500/10 border border-red-500/30 text-[10px] font-mono text-red-300 leading-snug flex items-start gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                <span>
+                  Permiso de notificaciones bloqueado en el navegador. Actívalo en los ajustes del sitio para recibir avisos.
+                </span>
+              </div>
+            )}
+
+            {pushStatus.text && (
+              <div
+                className={`p-2 rounded-lg border text-[10px] font-mono leading-snug flex items-start gap-1.5 ${
+                  pushStatus.type === 'error'
+                    ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                    : pushStatus.type === 'success'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                    : 'bg-gold-500/10 border-gold-500/30 text-gold-200'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{pushStatus.text}</span>
+              </div>
+            )}
           </div>
 
           {/* Barra de búsqueda */}
@@ -109,7 +381,14 @@ export function KingdomAdminChatView({ token, initialSelectedMemberId = null }) 
               return (
                 <div
                   key={c.memberId}
-                  onClick={() => setSelectedMemberId(c.memberId)}
+                  onClick={() => {
+                    setSelectedMemberId(c.memberId);
+                    setConversations((prev) =>
+                      prev.map((item) =>
+                        item.memberId === c.memberId ? { ...item, unreadCount: 0 } : item
+                      )
+                    );
+                  }}
                   className={`p-3.5 flex items-start gap-3 cursor-pointer transition-all border-l-2 ${
                     isSelected
                       ? 'bg-[#1e0a15] border-gold-400 text-white shadow-inner'
@@ -126,7 +405,7 @@ export function KingdomAdminChatView({ token, initialSelectedMemberId = null }) 
                       )}
                     </div>
                     {/* Indicador en línea */}
-                    <span 
+                    <span
                       className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-[#0e0409] ${
                         c.isOnline ? 'bg-emerald-500 shadow-sm shadow-emerald-500/80 animate-pulse' : 'bg-gray-600'
                       }`}
@@ -156,11 +435,11 @@ export function KingdomAdminChatView({ token, initialSelectedMemberId = null }) 
                     </p>
 
                     <div className="flex items-center justify-between mt-1.5">
-                      <span className="text-[9px] font-mono uppercase tracking-wider text-gray-500">
+                      <span className="text-[9px] font-mono uppercase tracking-wider text-gray-500 truncate">
                         {c.groupName || 'Sin Grupo'}
                       </span>
                       {hasUnread && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white font-mono text-[10px] font-bold shadow-sm shadow-red-700/50">
+                        <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white font-mono text-[10px] font-bold shadow-sm shadow-red-700/50 shrink-0">
                           {c.unreadCount} nuevo{c.unreadCount > 1 ? 's' : ''}
                         </span>
                       )}
@@ -177,32 +456,33 @@ export function KingdomAdminChatView({ token, initialSelectedMemberId = null }) 
       {/* ========================================================================= */}
       {/* COLUMNA DERECHA: VENTANA DE CHAT ACTIVA                                 */}
       {/* ========================================================================= */}
-      <div className={`flex-1 flex flex-col bg-[#050103] ${
+      <div className={`flex-1 flex flex-col bg-[#050103] min-h-0 min-w-0 ${
         !selectedMemberId ? 'hidden md:flex' : 'flex'
       }`}>
         {selectedMemberId && selectedConversation ? (
-          <div className="flex-1 flex flex-col h-full">
+          <div className="flex-1 flex flex-col h-full min-h-0 min-w-0">
             {/* Barra superior con navegación móvil y botón de ir a CRM */}
-            <div className="bg-[#12070c] border-b border-gold-500/25 px-4 py-2.5 flex items-center justify-between">
-              <div className="flex items-center gap-2">
+            <div className="bg-[#12070c] border-b border-gold-500/25 px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 shrink-0 min-w-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
                 <button
                   onClick={() => setSelectedMemberId(null)}
-                  className="md:hidden p-1.5 rounded-lg border border-gold-500/30 text-gold-400 hover:text-white"
+                  className="md:hidden p-1.5 rounded-lg border border-gold-500/30 text-gold-400 hover:text-white shrink-0"
                   title="Volver a lista de chats"
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
-                <span className="text-xs font-mono text-gold-300">
+                <span className="text-xs font-mono text-gold-300 min-w-0 truncate">
                   Canal Directo: <strong>{selectedConversation.memberNumber} {selectedConversation.alias}</strong>
                 </span>
               </div>
 
               <button
                 onClick={() => navigate(`/admin/crm/${selectedConversation.memberId}`)}
-                className="px-2.5 py-1 rounded-lg bg-gold-500/10 hover:bg-gold-500/20 border border-gold-500/30 text-gold-300 text-xs font-mono flex items-center gap-1.5 transition-colors"
+                className="px-2.5 py-1 rounded-lg bg-gold-500/10 hover:bg-gold-500/20 border border-gold-500/30 text-gold-300 text-xs font-mono flex items-center gap-1.5 transition-colors shrink-0"
                 title="Abrir expediente completo en el CRM"
               >
-                <span>Ver Ficha CRM</span>
+                <span className="hidden sm:inline">Ver Ficha CRM</span>
+                <span className="sm:hidden">CRM</span>
                 <ExternalLink className="w-3 h-3 text-gold-400" />
               </button>
             </div>

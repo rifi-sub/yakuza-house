@@ -100,13 +100,17 @@ export function CrowdfundingSection({ currentMember = null }) {
             body: JSON.stringify({ origin: window.location.origin })
           }
         );
-        const stripeData = await stripeRes.json();
+        const stripeData = await stripeRes.json().catch(() => ({}));
         if (stripeRes.ok && stripeData.url) {
           window.location.href = stripeData.url;
           return;
         }
-        // Si Stripe no está disponible, mostrar instrucciones alternativas
-        setErrorMsg(stripeData.error || 'Stripe no disponible; puedes completar el pago por Bizum o Transferencia.');
+        // Si Stripe falla o no está disponible, mostrar error y permitir cambiar método sin saltar a confirmación
+        setErrorMsg(
+          stripeData.error ||
+          `Stripe no está disponible en este momento (tu intento #${contribution.orderNumber} quedó pendiente). Selecciona Bizum, PayPal o Transferencia e inténtalo de nuevo.`
+        );
+        return;
       }
 
       setCreatedOrder(contribution);
@@ -125,7 +129,32 @@ export function CrowdfundingSection({ currentMember = null }) {
     );
   }
 
-  if (goals.length === 0) return null;
+  if (goals.length === 0) {
+    return (
+      <section className="space-y-6">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4 border-b border-gold-500/25 pb-4">
+          <div>
+            <span className="text-xs font-mono text-gold-400 font-bold uppercase tracking-widest flex items-center gap-1.5">
+              <Gift className="w-3.5 h-3.5" />
+              Wishlist & Crowdfunding Directo · Sin Comisiones
+            </span>
+            <h2 className="font-brand font-extrabold text-2xl sm:text-3xl text-ivory-100 mt-1">
+              Objetivos de Regalo de la Princesa
+            </h2>
+          </div>
+        </div>
+        <div className="legibility-shield rounded-2xl p-8 text-center border border-gold-500/25 space-y-3">
+          <Gift className="w-10 h-10 text-gold-400/50 mx-auto" />
+          <p className="text-sm font-mono text-ivory-300">
+            No hay objetivos activos de crowdfunding en este momento
+          </p>
+          <p className="text-xs text-gray-400">
+            Vuelve pronto para descubrir nuevos caprichos y metas compartidas del Reino.
+          </p>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="space-y-6">
@@ -272,8 +301,8 @@ export function CrowdfundingSection({ currentMember = null }) {
 
       {/* MODAL DE APORTACIÓN VOLUNTARIA */}
       {selectedGoal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md overflow-y-auto">
-          <div className="glass-modal rounded-2xl p-6 max-w-lg w-full border border-gold-500/40 text-gray-100 space-y-5 my-8">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md overflow-y-auto">
+          <div className="glass-modal rounded-2xl p-5 sm:p-6 max-w-lg w-full border border-gold-500/40 text-gray-100 space-y-5 my-auto max-h-[92dvh] overflow-y-auto">
             <div className="flex justify-between items-start gap-3 pb-3 border-b border-gray-800">
               <div>
                 <span className="text-[10px] font-mono text-gold-400 uppercase tracking-widest">Aportación Crowdfunding</span>

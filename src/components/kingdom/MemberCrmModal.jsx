@@ -11,6 +11,7 @@ import {
 import { API_BASE, resolveMediaUrl } from '../../config';
 import { KingdomChatBox } from './KingdomChatBox';
 import { TaskMediaGallery, TaskMediaUploader, parseTaskMedia } from './TaskMediaGallery';
+import { PRIORITY_OPTIONS, normalizePriority, getPriorityMeta } from '../../utils/priorityUtils';
 
 const JOURNAL_CATEGORIES = [
   { id: 'ACUERDO', label: 'Acuerdo & Límites', icon: '📜', color: 'border-amber-500/50 text-amber-300 bg-amber-950/40' },
@@ -114,15 +115,26 @@ export function MemberCrmModal({
     type: 'TASK',
     dueDays: 3,
     pointsAwarded: 20,
-    priority: 'MEDIUM',
+    priority: 'NORMAL',
     customInstructions: '',
     startDate: '',
     adminMedia: []
   });
   const [showNewActivityModal, setShowNewActivityModal] = useState(false);
   const [addingObjective, setAddingObjective] = useState(false);
-  // Inspección / gestión de adjuntos multimedia y pruebas de una tarea existente
+  // Inspección / edición completa de una actividad existente
   const [inspectingAssignment, setInspectingAssignment] = useState(null);
+  const [isEditingAssignment, setIsEditingAssignment] = useState(false);
+  const [editAssignmentForm, setEditAssignmentForm] = useState({
+    title: '',
+    type: 'TASK',
+    priority: 'NORMAL',
+    dueDate: '',
+    startDate: '',
+    initialStartDate: '',
+    pointsAwarded: 20,
+    customInstructions: ''
+  });
   const [editAssignmentMedia, setEditAssignmentMedia] = useState([]);
   const [editAssignmentFeedback, setEditAssignmentFeedback] = useState('');
   const [savingAssignmentDetail, setSavingAssignmentDetail] = useState(false);
@@ -151,14 +163,17 @@ export function MemberCrmModal({
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (showEditDrawer) setShowEditDrawer(false);
+        if (inspectingAssignment) {
+          setInspectingAssignment(null);
+          setIsEditingAssignment(false);
+        } else if (showEditDrawer) setShowEditDrawer(false);
         else if (showNewActivityModal) setShowNewActivityModal(false);
         else if (onClose) onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showEditDrawer, showNewActivityModal, onClose]);
+  }, [inspectingAssignment, showEditDrawer, showNewActivityModal, onClose]);
 
   // Cargar grupos si no vinieron por props
   useEffect(() => {
@@ -389,6 +404,7 @@ export function MemberCrmModal({
           templateId: template.id,
           title: template.title,
           type: template.type || 'TASK',
+          priority: normalizePriority(template.priority),
           customInstructions: template.instructions || '',
           pointsAwarded: template.pointsValue || 20,
           status: 'ACTIVE',
@@ -440,7 +456,7 @@ export function MemberCrmModal({
           status: 'ACTIVE',
           dueDate: dueDate.toISOString(),
           ...(scheduledStart && { startDate: scheduledStart.toISOString() }),
-          priority: newObjective.priority || 'MEDIUM',
+          priority: normalizePriority(newObjective.priority),
           adminMedia: newObjective.adminMedia || []
         })
       });
@@ -454,7 +470,7 @@ export function MemberCrmModal({
         type: 'TASK',
         dueDays: 3,
         pointsAwarded: 20,
-        priority: 'MEDIUM',
+        priority: 'NORMAL',
         customInstructions: '',
         startDate: '',
         adminMedia: []
@@ -471,15 +487,95 @@ export function MemberCrmModal({
     }
   };
 
-  // Guardar adjuntos y feedback de una asignación existente
-  const handleOpenInspectAssignment = (assignment) => {
+  const toLocalDateInput = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 10);
+  };
+
+  const toLocalDateTimeInput = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 16);
+  };
+
+  // Abrir detalle/edición de una asignación existente
+  const handleOpenInspectAssignment = (assignment, startInEditMode = false) => {
+    const initialStart = toLocalDateTimeInput(assignment.startDate);
     setInspectingAssignment(assignment);
     setEditAssignmentMedia(parseTaskMedia(assignment.adminMedia));
     setEditAssignmentFeedback(assignment.adminFeedback || '');
+    setEditAssignmentForm({
+      title: assignment.title || '',
+      type: assignment.type || 'TASK',
+      priority: normalizePriority(assignment.priority),
+      dueDate: toLocalDateInput(assignment.dueDate),
+      startDate: initialStart,
+      initialStartDate: initialStart,
+      pointsAwarded: assignment.pointsAwarded !== undefined ? assignment.pointsAwarded : 20,
+      customInstructions: assignment.customInstructions || ''
+    });
+    setIsEditingAssignment(Boolean(startInEditMode));
+  };
+
+  const handleCancelEditAssignment = () => {
+    if (!inspectingAssignment) return;
+    const initialStart = toLocalDateTimeInput(inspectingAssignment.startDate);
+    setEditAssignmentMedia(parseTaskMedia(inspectingAssignment.adminMedia));
+    setEditAssignmentFeedback(inspectingAssignment.adminFeedback || '');
+    setEditAssignmentForm({
+      title: inspectingAssignment.title || '',
+      type: inspectingAssignment.type || 'TASK',
+      priority: normalizePriority(inspectingAssignment.priority),
+      dueDate: toLocalDateInput(inspectingAssignment.dueDate),
+      startDate: initialStart,
+      initialStartDate: initialStart,
+      pointsAwarded: inspectingAssignment.pointsAwarded !== undefined ? inspectingAssignment.pointsAwarded : 20,
+      customInstructions: inspectingAssignment.customInstructions || ''
+    });
+    setIsEditingAssignment(false);
   };
 
   const handleSaveAssignmentDetail = async () => {
     if (!inspectingAssignment) return;
+    if (isEditingAssignment && !editAssignmentForm.title.trim()) {
+      alert('El título de la actividad es obligatorio');
+      return;
+    }
+
+    const payload = {
+      adminMedia: editAssignmentMedia,
+      adminFeedback: editAssignmentFeedback
+    };
+
+    if (isEditingAssignment) {
+      payload.title = editAssignmentForm.title.trim();
+      payload.type = editAssignmentForm.type;
+      payload.priority = normalizePriority(editAssignmentForm.priority);
+      payload.dueDate = editAssignmentForm.dueDate
+        ? new Date(`${editAssignmentForm.dueDate}T23:59:00`).toISOString()
+        : null;
+      payload.pointsAwarded = parseFloat(editAssignmentForm.pointsAwarded) || 0;
+      payload.customInstructions = editAssignmentForm.customInstructions;
+
+      if (editAssignmentForm.startDate !== editAssignmentForm.initialStartDate) {
+        if (editAssignmentForm.startDate) {
+          const parsedStart = new Date(editAssignmentForm.startDate);
+          if (isNaN(parsedStart.getTime())) {
+            alert('La fecha de programación no es válida');
+            return;
+          }
+          payload.startDate = parsedStart.toISOString();
+        } else {
+          payload.startDate = null;
+        }
+      }
+    }
+
     setSavingAssignmentDetail(true);
     try {
       const res = await fetch(`${API_BASE}/api/kingdom/admin/activities/assignments/${inspectingAssignment.id}`, {
@@ -488,14 +584,12 @@ export function MemberCrmModal({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({
-          adminMedia: editAssignmentMedia,
-          adminFeedback: editAssignmentFeedback
-        })
+        body: JSON.stringify(payload)
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Error al guardar cambios de la tarea');
       setInspectingAssignment(null);
+      setIsEditingAssignment(false);
       fetchMemberDetail();
       if (onRefreshList) onRefreshList();
     } catch (err) {
@@ -806,8 +900,24 @@ export function MemberCrmModal({
     ).slice(0, 8);
   }, [allMembers, memberSearchQuery]);
 
-  // Historial combinado financiero
+  // Historial combinado financiero (sin duplicar pedidos ya registrados como tributos)
   const combinedHistory = useMemo(() => {
+    const tributeKeys = new Set(
+      (member?.finances?.tributes || [])
+        .map(t => t.sourceOrderId || t.reference)
+        .filter(Boolean)
+    );
+    (member?.finances?.tributes || []).forEach(t => {
+      if (t.sourceOrderId) tributeKeys.add(t.sourceOrderId);
+      if (t.reference) tributeKeys.add(t.reference);
+    });
+
+    const filteredOrders = (member?.finances?.orders || []).filter(o => {
+      if (o.orderNumber && tributeKeys.has(o.orderNumber)) return false;
+      if (o.id && tributeKeys.has(o.id)) return false;
+      return true;
+    });
+
     return [
       ...(member?.finances?.tributes || []).map(t => ({
         id: t.id,
@@ -818,7 +928,7 @@ export function MemberCrmModal({
         date: t.date || t.createdAt,
         isTribute: true
       })),
-      ...(member?.finances?.orders || []).map(o => ({
+      ...filteredOrders.map(o => ({
         id: o.id,
         type: 'TIENDA',
         concept: o.orderNumber ? `Pedido ${o.orderNumber}` : (o.itemName || 'Compra Tienda'),
@@ -1197,7 +1307,7 @@ export function MemberCrmModal({
             <div className="space-y-4">
               
               {/* 3 Cajas de Estadísticas de Ingresos */}
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="bg-[#170a10] border border-[#2e151f] p-3 rounded-xl text-center">
                   <span className="text-[10px] font-mono text-[#937b85] uppercase tracking-wider block mb-1">
                     Ingresado este mes
@@ -1240,7 +1350,7 @@ export function MemberCrmModal({
               <div className="border-t border-[#24121a] pt-4" />
 
               {/* Fila Inferior de Indicadores de Estado */}
-              <div className="grid grid-cols-3 gap-3 items-center">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
                 
                 {/* Suscripción activa */}
                 <div>
@@ -1451,7 +1561,7 @@ export function MemberCrmModal({
               </div>
 
               {/* 4 Cajas de Métricas Inferiores */}
-              <div className="grid grid-cols-4 gap-3 pt-3 border-t border-[#24121a]">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-[#24121a]">
                 
                 <div className="bg-[#170a10] border border-[#2e151f] p-3 rounded-xl text-center">
                   <Crown className="w-3.5 h-3.5 text-gold-400 mx-auto mb-1" />
@@ -1675,13 +1785,15 @@ export function MemberCrmModal({
                     No hay plantillas en esta categoría.
                   </div>
                 ) : (
-                  filteredTemplates.map(tpl => (
+                  filteredTemplates.map(tpl => {
+                    const tplPriority = getPriorityMeta(tpl.priority);
+                    return (
                     <div 
                       key={tpl.id}
                       className="p-3 rounded-xl bg-[#170a10] border border-[#2e151f] hover:border-gold-500/40 transition-all flex items-start justify-between gap-3 group"
                     >
                       <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase ${
                             tpl.type === 'RITUAL' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' :
                             tpl.type === 'PUNISHMENT' ? 'bg-red-500/20 text-red-300 border border-red-500/30' :
@@ -1689,6 +1801,10 @@ export function MemberCrmModal({
                             'bg-blue-500/20 text-blue-300 border border-blue-500/30'
                           }`}>
                             {tpl.type}
+                          </span>
+                          <span className={`px-1.5 py-0.5 rounded border text-[9px] font-mono font-bold uppercase inline-flex items-center gap-1 ${tplPriority.badgeClass}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${tplPriority.dotClass}`} />
+                            {tplPriority.label}
                           </span>
                           <h5 className="font-sans font-bold text-xs text-white truncate">
                             {tpl.title}
@@ -1711,7 +1827,8 @@ export function MemberCrmModal({
                         </button>
                       </div>
                     </div>
-                  ))
+                  );
+                  })
                 )}
               </div>
 
@@ -1737,8 +1854,180 @@ export function MemberCrmModal({
                 </button>
               </div>
 
-              {/* Tabla de Actividades Asignadas */}
-              <div className="overflow-x-auto">
+              {/* Lista móvil de Actividades Asignadas */}
+              <div className="md:hidden space-y-3">
+                {assignments.length === 0 ? (
+                  <div className="py-8 text-center text-xs font-mono text-gray-500 bg-[#170a10] rounded-xl border border-[#2e151f]">
+                    No hay actividades asignadas actualmente. Utiliza el panel superior para asignar.
+                  </div>
+                ) : (
+                  assignments.map(a => {
+                    const isDone = ['COMPLETED', 'COMPLETED_ON_TIME', 'COMPLETED_LATE'].includes(a.status);
+                    const isScheduled = a.status === 'SCHEDULED';
+                    const adminFilesCount = parseTaskMedia(a.adminMedia).length;
+                    const memberFilesCount = parseTaskMedia(a.memberMedia).length;
+                    const priorityMeta = getPriorityMeta(a.priority);
+                    return (
+                      <div key={a.id} className="p-3.5 rounded-xl bg-[#170a10] border border-[#2e151f] space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenInspectAssignment(a, false)}
+                            className="text-left font-semibold text-sm text-white hover:text-gold-300 transition-colors leading-snug"
+                          >
+                            {a.title}
+                          </button>
+                          <span className="text-[11px] font-mono text-gold-400 font-bold shrink-0">
+                            +{a.pointsAwarded || 0} XP
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold uppercase ${
+                            a.type === 'RITUAL' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' :
+                            a.type === 'PUNISHMENT' ? 'bg-red-500/20 text-red-300 border border-red-500/30' :
+                            'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+                          }`}>
+                            {a.type}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold uppercase ${
+                            isDone ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' :
+                            isScheduled ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30' :
+                            'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                          }`}>
+                            {isDone ? 'Completada' : (isScheduled ? 'Programada' : 'Asignada')}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded border text-[9px] font-mono font-bold uppercase inline-flex items-center gap-1 ${priorityMeta.badgeClass}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${priorityMeta.dotClass}`} />
+                            {priorityMeta.label}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-gray-400">
+                          <span>Límite: {a.dueDate ? new Date(a.dueDate).toLocaleDateString('es-ES') : '—'}</span>
+                          {isScheduled && a.startDate && (
+                            <span className="text-purple-300/90">
+                              ⏰ {new Date(a.startDate).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          )}
+                        </div>
+
+                        {(adminFilesCount > 0 || memberFilesCount > 0 || a.memberEvidence) && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {adminFilesCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-gold-500/15 border border-gold-500/30 text-[9px] font-mono text-gold-300">
+                                📎 {adminFilesCount} Admin
+                              </span>
+                            )}
+                            {memberFilesCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[9px] font-mono text-emerald-300">
+                                📸 {memberFilesCount} Sumiso
+                              </span>
+                            )}
+                            {a.memberEvidence && memberFilesCount === 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 text-[9px] font-mono text-blue-300">
+                                📝 Entrega
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {isScheduled && reschedulingId === a.id && (
+                          <div className="flex items-center gap-1.5 pt-1">
+                            <input
+                              type="datetime-local"
+                              value={rescheduleValue}
+                              onChange={e => setRescheduleValue(e.target.value)}
+                              className="flex-1 bg-[#180a11] border border-[#381a25] rounded px-2 py-1 text-[10px] text-white font-mono"
+                            />
+                            <button
+                              onClick={() => handleRescheduleAssignment(a.id)}
+                              className="p-1.5 rounded bg-gold-500 text-dark-950"
+                              title="Guardar (vacío = activar ahora)"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => { setReschedulingId(null); setRescheduleValue(''); }}
+                              className="p-1.5 rounded bg-[#1b0c13] text-gray-400"
+                              title="Cancelar"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-[#24121a]">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenInspectAssignment(a, true)}
+                            className="py-1 px-2.5 rounded text-gold-300 hover:text-white bg-gold-500/15 border border-gold-500/30 text-[10px] font-mono font-bold flex items-center gap-1"
+                            title="Editar actividad"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>Editar</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenInspectAssignment(a, false)}
+                            className={`p-1.5 rounded transition-colors ${
+                              (adminFilesCount > 0 || memberFilesCount > 0 || a.memberEvidence)
+                                ? 'text-gold-300 hover:text-white bg-gold-500/20'
+                                : 'text-gray-400 hover:text-gold-300 bg-[#1b0c13]'
+                            }`}
+                            title="Ver pruebas y adjuntos"
+                          >
+                            <Paperclip className="w-3.5 h-3.5" />
+                          </button>
+                          {isScheduled ? (
+                            <>
+                              <button
+                                onClick={() => {
+                                  setReschedulingId(reschedulingId === a.id ? null : a.id);
+                                  setRescheduleValue(a.startDate ? new Date(new Date(a.startDate).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
+                                }}
+                                className="p-1.5 rounded text-purple-300 hover:text-white bg-purple-500/20"
+                                title="Reprogramar"
+                              >
+                                <Clock className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => handleUpdateAssignmentStatus(a.id, 'ACTIVE')}
+                                className="p-1.5 rounded text-gray-400 hover:text-emerald-300 bg-[#1b0c13]"
+                                title="Activar ahora"
+                              >
+                                <Send className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              onClick={() => handleUpdateAssignmentStatus(a.id, isDone ? 'ACTIVE' : 'COMPLETED')}
+                              className={`p-1.5 rounded transition-colors ${
+                                isDone
+                                  ? 'text-emerald-400 hover:text-white bg-emerald-500/20'
+                                  : 'text-gray-400 hover:text-emerald-300 bg-[#1b0c13]'
+                              }`}
+                              title={isDone ? 'Marcar pendiente' : 'Marcar completada'}
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handleDeleteAssignment(a.id)}
+                            className="p-1.5 rounded text-gray-400 hover:text-red-400 bg-[#1b0c13]"
+                            title="Eliminar asignación"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Tabla de Actividades Asignadas (Desktop) */}
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left text-xs font-sans">
                   <thead>
                     <tr className="border-b border-[#2d151e] text-[10px] font-mono uppercase text-[#937b85] tracking-wider">
@@ -1759,18 +2048,19 @@ export function MemberCrmModal({
                       </tr>
                     ) : (
                       assignments.map(a => {
-                        const isDone = a.status === 'COMPLETED' || a.status === 'COMPLETED_ON_TIME';
+                        const isDone = ['COMPLETED', 'COMPLETED_ON_TIME', 'COMPLETED_LATE'].includes(a.status);
                         const isScheduled = a.status === 'SCHEDULED';
                         const adminFilesCount = parseTaskMedia(a.adminMedia).length;
                         const memberFilesCount = parseTaskMedia(a.memberMedia).length;
+                        const priorityMeta = getPriorityMeta(a.priority);
                         return (
                           <tr key={a.id} className="hover:bg-white/[0.02] transition-colors">
                             <td className="py-3 font-semibold text-white max-w-[220px] pr-2">
                               <button
                                 type="button"
-                                onClick={() => handleOpenInspectAssignment(a)}
+                                onClick={() => handleOpenInspectAssignment(a, false)}
                                 className="text-left hover:text-gold-300 transition-colors truncate block max-w-full"
-                                title="Ver detalle, pruebas y adjuntos multimedia"
+                                title="Ver detalle, editar y gestionar adjuntos"
                               >
                                 {a.title}
                               </button>
@@ -1845,17 +2135,24 @@ export function MemberCrmModal({
                               {a.dueDate ? new Date(a.dueDate).toLocaleDateString('es-ES') : '—'}
                             </td>
                             <td className="py-3">
-                              <span className={`text-[10px] font-mono font-bold uppercase ${
-                                a.priority === 'HIGH' ? 'text-red-400' : 'text-gray-300'
-                              }`}>
-                                {a.priority || 'Normal'}
+                              <span className={`px-2 py-0.5 rounded border text-[9px] font-mono font-bold uppercase inline-flex items-center gap-1 ${priorityMeta.badgeClass}`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${priorityMeta.dotClass}`} />
+                                {priorityMeta.label}
                               </span>
                             </td>
                             <td className="py-3 text-right">
                               <div className="flex items-center justify-end gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => handleOpenInspectAssignment(a)}
+                                  onClick={() => handleOpenInspectAssignment(a, true)}
+                                  className="p-1.5 rounded text-gold-300 hover:text-white bg-gold-500/15 hover:bg-gold-500/30 transition-colors"
+                                  title="Editar actividad"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenInspectAssignment(a, false)}
                                   className={`p-1.5 rounded transition-colors ${
                                     (adminFilesCount > 0 || memberFilesCount > 0 || a.memberEvidence)
                                       ? 'text-gold-300 hover:text-white bg-gold-500/20'
@@ -1887,7 +2184,7 @@ export function MemberCrmModal({
                                   </>
                                 ) : (
                                 <button
-                                  onClick={() => handleUpdateAssignmentStatus(a.id, isDone ? 'ASSIGNED' : 'COMPLETED')}
+                                  onClick={() => handleUpdateAssignmentStatus(a.id, isDone ? 'ACTIVE' : 'COMPLETED')}
                                   className={`p-1.5 rounded transition-colors ${
                                     isDone 
                                       ? 'text-emerald-400 hover:text-white bg-emerald-500/20' 
@@ -1926,8 +2223,8 @@ export function MemberCrmModal({
         <div className="bg-[#12080c] rounded-2xl border border-[#311721] p-5 shadow-2xl space-y-5">
           
           {/* Navegador de secciones complementarias */}
-          <div className="flex flex-wrap items-center justify-between border-b border-[#2d151e] pb-3 gap-2">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-[#2d151e] pb-3 gap-2">
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar w-full sm:w-auto">
               {[
                 { id: 'chat', label: '💬 Chat Privado' },
                 { id: 'diario', label: `📖 Diario de la Dinámica (${(member?.journalEntries || []).length})` },
@@ -1939,7 +2236,7 @@ export function MemberCrmModal({
                 <button
                   key={sec.id}
                   onClick={() => setActiveTabSection(activeTabSection === sec.id ? 'dashboard' : sec.id)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-sans font-bold transition-all ${
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-sans font-bold transition-all whitespace-nowrap shrink-0 ${
                     activeTabSection === sec.id
                       ? 'bg-gold-500 text-dark-950 border border-gold-300 shadow-md shadow-gold-500/20'
                       : 'bg-[#180a11] text-gray-300 hover:text-white border border-[#2d151e]'
@@ -1950,7 +2247,7 @@ export function MemberCrmModal({
               ))}
             </div>
 
-            <span className="text-[10px] font-mono text-[#937b85] uppercase">
+            <span className="text-[10px] font-mono text-[#937b85] uppercase shrink-0 hidden md:inline">
               Controles Avanzados del CRM
             </span>
           </div>
@@ -2317,36 +2614,102 @@ export function MemberCrmModal({
             </div>
           )}
 
-          {/* SECCIÓN 2: REQUISITOS DEL REINO */}
+          {/* SECCIÓN 2: REQUISITOS DEL REINO Y SUSCRIPCIONES */}
           {activeTabSection === 'requisitos' && (
-            <div className="space-y-4 animate-fade-in pt-2">
-              <h4 className="font-brand font-bold text-sm text-gold-300 flex items-center gap-2">
-                <CheckCircle className="w-4 h-4 text-gold-400" /> Requisitos de Permanencia & Estatus
-              </h4>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {(member?.requirements || []).length === 0 ? (
+            <div className="space-y-6 animate-fade-in pt-2">
+              <div className="space-y-4">
+                <h4 className="font-brand font-bold text-sm text-gold-300 flex items-center gap-2">
+                  <CheckCircle className="w-4 h-4 text-gold-400" /> Requisitos de Permanencia & Estatus
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(member?.requirements || []).length === 0 ? (
+                    <div className="p-4 text-xs font-mono text-gray-500 bg-[#170a10] rounded-xl border border-[#2e151f]">
+                      Sin requisitos específicos configurados para este rango.
+                    </div>
+                  ) : (
+                    (member.requirements || []).map(req => (
+                      <div key={req.id} className="p-3 bg-[#170a10] border border-[#2e151f] rounded-xl flex items-center justify-between gap-3">
+                        <div>
+                          <span className="text-xs font-bold text-white block">{req.definition?.name || 'Requisito'}</span>
+                          <span className="text-[10px] text-gray-400 font-sans block">{req.definition?.description || ''}</span>
+                        </div>
+                        <button
+                          onClick={() => handleToggleRequirement(req.definitionId, req.status)}
+                          className={`px-3 py-1 rounded-lg text-xs font-mono font-bold uppercase transition-colors shrink-0 ${
+                            req.status === 'COMPLETED'
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                              : 'bg-dark-900 text-amber-300 border border-amber-500/40'
+                          }`}
+                        >
+                          {req.status === 'COMPLETED' ? 'Cumplido ✓' : 'Pendiente ⏳'}
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Tabla de Suscripciones del Miembro */}
+              <div className="space-y-3 pt-4 border-t border-[#2d151e]">
+                <h4 className="font-brand font-bold text-sm text-gold-300 flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 text-gold-400" /> Suscripciones & Accesos ({(member?.subscriptions || []).length})
+                </h4>
+
+                {(member?.subscriptions || []).length === 0 ? (
                   <div className="p-4 text-xs font-mono text-gray-500 bg-[#170a10] rounded-xl border border-[#2e151f]">
-                    Sin requisitos específicos configurados para este rango.
+                    Sin suscripciones registradas en este expediente.
                   </div>
                 ) : (
-                  (member.requirements || []).map(req => (
-                    <div key={req.id} className="p-3 bg-[#170a10] border border-[#2e151f] rounded-xl flex items-center justify-between gap-3">
-                      <div>
-                        <span className="text-xs font-bold text-white block">{req.definition?.name || 'Requisito'}</span>
-                        <span className="text-[10px] text-gray-400 font-sans block">{req.definition?.description || ''}</span>
-                      </div>
-                      <button
-                        onClick={() => handleToggleRequirement(req.definitionId, req.status)}
-                        className={`px-3 py-1 rounded-lg text-xs font-mono font-bold uppercase transition-colors ${
-                          req.status === 'COMPLETED'
-                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                            : 'bg-dark-900 text-amber-300 border border-amber-500/40'
-                        }`}
-                      >
-                        {req.status === 'COMPLETED' ? 'Cumplido ✓' : 'Pendiente ⏳'}
-                      </button>
-                    </div>
-                  ))
+                  <div className="overflow-x-auto rounded-xl border border-[#2e151f] bg-[#170a10]">
+                    <table className="w-full text-left text-xs font-sans">
+                      <thead>
+                        <tr className="border-b border-[#2d151e] text-[10px] font-mono uppercase text-[#937b85]">
+                          <th className="p-3">Estado</th>
+                          <th className="p-3">Plataforma / Motivo</th>
+                          <th className="p-3">Inicio</th>
+                          <th className="p-3">Fin</th>
+                          <th className="p-3 text-right">Importe</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#24121a]">
+                        {(member.subscriptions || []).map(sub => {
+                          const isActiveSub = sub.status === 'ACTIVE' || sub.status === 'ACTIVA';
+                          return (
+                            <tr key={sub.id} className="hover:bg-white/[0.02]">
+                              <td className="p-3 whitespace-nowrap">
+                                <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold uppercase border ${
+                                  isActiveSub
+                                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                    : 'bg-gray-500/20 text-gray-300 border-gray-500/30'
+                                }`}>
+                                  {sub.status || '—'}
+                                </span>
+                              </td>
+                              <td className="p-3">
+                                <span className="text-white font-semibold block">
+                                  {sub.grantReason || (sub.group?.name ? `Acceso ${sub.group.name}` : 'Suscripción Reino')}
+                                </span>
+                                {sub.activationMethod && (
+                                  <span className="text-[10px] font-mono text-gray-400">
+                                    {sub.activationMethod}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-3 font-mono text-[11px] text-gray-400 whitespace-nowrap">
+                                {sub.startDate ? new Date(sub.startDate).toLocaleDateString('es-ES') : (sub.createdAt ? new Date(sub.createdAt).toLocaleDateString('es-ES') : '—')}
+                              </td>
+                              <td className="p-3 font-mono text-[11px] text-gray-400 whitespace-nowrap">
+                                {sub.endDate ? new Date(sub.endDate).toLocaleDateString('es-ES') : 'Indefinida'}
+                              </td>
+                              <td className="p-3 text-right font-mono font-bold text-gold-300 whitespace-nowrap">
+                                €{Number(sub.amount || sub.price || 0).toFixed(2)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </div>
             </div>
@@ -2568,8 +2931,8 @@ export function MemberCrmModal({
       {/* 4. MODAL LATERAL EDITAR PERFIL COMPLETO (TOGGLEABLE)                      */}
       {/* ========================================================================= */}
       {showEditDrawer && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-          <div className="bg-[#12080c] border border-gold-500/50 rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl text-white custom-scrollbar">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto animate-fade-in">
+          <div className="bg-[#12080c] border border-gold-500/50 rounded-2xl w-full max-w-2xl max-h-[92dvh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-2xl text-white custom-scrollbar my-auto">
             
             <div className="flex items-center justify-between pb-3 border-b border-[#2d151e]">
               <div>
@@ -2582,7 +2945,7 @@ export function MemberCrmModal({
             </div>
 
             <form onSubmit={handleSaveProfile} className="space-y-4 text-xs font-sans">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Alias</label>
                   <input
@@ -2604,7 +2967,7 @@ export function MemberCrmModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Telegram (@usuario)</label>
                   <input
@@ -2625,7 +2988,7 @@ export function MemberCrmModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Edad</label>
                   <input
@@ -2658,7 +3021,7 @@ export function MemberCrmModal({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Sirve desde</label>
                   <input
@@ -2681,7 +3044,7 @@ export function MemberCrmModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Rango / Estamento Actual</label>
                   <select
@@ -2710,7 +3073,7 @@ export function MemberCrmModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Progreso (%)</label>
                   <input
@@ -2813,8 +3176,8 @@ export function MemberCrmModal({
       {/* 5. MODAL NUEVA ACTIVIDAD / ENTRENAMIENTO PERSONALIZADO                    */}
       {/* ========================================================================= */}
       {showNewActivityModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-          <div className="bg-[#12080c] border border-gold-500/50 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl text-white">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto animate-fade-in">
+          <div className="bg-[#12080c] border border-gold-500/50 rounded-2xl w-full max-w-lg max-h-[92dvh] overflow-y-auto custom-scrollbar p-5 sm:p-6 space-y-4 shadow-2xl text-white my-auto">
             
             <div className="flex items-center justify-between pb-3 border-b border-[#2d151e]">
               <div>
@@ -2839,7 +3202,7 @@ export function MemberCrmModal({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Tipo</label>
                   <select
@@ -2848,7 +3211,9 @@ export function MemberCrmModal({
                     className="w-full bg-[#180a11] border border-[#381a25] rounded-lg px-3 py-2 text-xs text-white font-mono"
                   >
                     <option value="TASK">Tarea</option>
+                    <option value="TRAINING">Entrenamiento</option>
                     <option value="RITUAL">Ritual</option>
+                    <option value="PRIVILEGE">Privilegio</option>
                     <option value="PUNISHMENT">Castigo</option>
                     <option value="REWARD">Recompensa</option>
                     <option value="GOAL">Meta / Escalafón</option>
@@ -2866,7 +3231,7 @@ export function MemberCrmModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Puntos XP Otorgados</label>
                   <input
@@ -2883,10 +3248,9 @@ export function MemberCrmModal({
                     onChange={e => setNewObjective({ ...newObjective, priority: e.target.value })}
                     className="w-full bg-[#180a11] border border-[#381a25] rounded-lg px-3 py-2 text-xs text-white font-mono"
                   >
-                    <option value="NORMAL">Normal</option>
-                    <option value="MEDIUM">Media</option>
-                    <option value="HIGH">Alta</option>
-                    <option value="URGENT">Urgente</option>
+                    {PRIORITY_OPTIONS.map(opt => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -2964,42 +3328,180 @@ export function MemberCrmModal({
         </div>
       )}
 
-      {/* MODAL DETALLE, PRUEBAS Y ADJUNTOS MULTIMEDIA DE TAREA */}
-      {inspectingAssignment && (
+      {/* MODAL DETALLE, EDICIÓN, PRUEBAS Y ADJUNTOS MULTIMEDIA DE TAREA */}
+      {inspectingAssignment && (() => {
+        const inspectPriorityMeta = getPriorityMeta(
+          isEditingAssignment ? editAssignmentForm.priority : inspectingAssignment.priority
+        );
+        const inspectIsScheduled = inspectingAssignment.status === 'SCHEDULED';
+        return (
         <div
-          className="fixed inset-0 z-[70] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
-          onClick={() => setInspectingAssignment(null)}
+          className="fixed inset-0 z-[70] bg-black/85 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={() => {
+            setInspectingAssignment(null);
+            setIsEditingAssignment(false);
+          }}
         >
           <div
-            className="bg-[#12080c] border border-gold-500/40 rounded-2xl w-full max-w-2xl p-6 space-y-4 shadow-2xl my-auto max-h-[90vh] overflow-y-auto"
+            className="bg-[#12080c] border border-gold-500/40 rounded-2xl w-full max-w-2xl p-5 sm:p-6 space-y-4 shadow-2xl my-auto max-h-[92dvh] overflow-y-auto custom-scrollbar"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between border-b border-[#2d151e] pb-3 gap-3">
-              <div>
-                <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-gold-500/20 text-gold-300 border border-gold-500/30">
-                    {inspectingAssignment.type || 'TASK'}
+                    {isEditingAssignment ? editAssignmentForm.type : (inspectingAssignment.type || 'TASK')}
+                  </span>
+                  <span className={`px-2 py-0.5 rounded border text-[10px] font-mono font-bold uppercase inline-flex items-center gap-1 ${inspectPriorityMeta.badgeClass}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${inspectPriorityMeta.dotClass}`} />
+                    {inspectPriorityMeta.label}
                   </span>
                   <span className="text-[10px] font-mono text-gray-400">
-                    +{inspectingAssignment.pointsAwarded || 0} XP
+                    +{isEditingAssignment ? editAssignmentForm.pointsAwarded : (inspectingAssignment.pointsAwarded || 0)} XP
                   </span>
+                  {inspectingAssignment.dueDate && !isEditingAssignment && (
+                    <span className="text-[10px] font-mono text-gray-400">
+                      · Límite: {new Date(inspectingAssignment.dueDate).toLocaleDateString('es-ES')}
+                    </span>
+                  )}
                 </div>
-                <h3 className="font-brand font-bold text-lg text-white mt-1">{inspectingAssignment.title}</h3>
+                <h3 className="font-brand font-bold text-lg text-white mt-1.5 break-words">
+                  {isEditingAssignment ? (editAssignmentForm.title || 'Editar actividad') : inspectingAssignment.title}
+                </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setInspectingAssignment(null)}
-                className="text-gray-400 hover:text-white p-1"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {!isEditingAssignment && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingAssignment(true)}
+                    className="py-1.5 px-3 rounded-lg bg-gold-500/15 hover:bg-gold-500/30 border border-gold-500/40 text-gold-300 text-xs font-mono font-bold flex items-center gap-1.5 transition-colors"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Editar</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInspectingAssignment(null);
+                    setIsEditingAssignment(false);
+                  }}
+                  className="text-gray-400 hover:text-white p-1"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
-            {inspectingAssignment.customInstructions && (
-              <div className="p-3 rounded-xl bg-[#180a11] border border-[#381a25] space-y-1">
-                <span className="text-[10px] font-mono uppercase text-gray-400 font-bold">Instrucciones</span>
-                <p className="text-xs text-gray-200 whitespace-pre-line">{inspectingAssignment.customInstructions}</p>
+            {isEditingAssignment ? (
+              <div className="p-4 rounded-xl bg-[#180a11] border border-gold-500/30 space-y-3 text-xs font-sans">
+                <div>
+                  <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Título de la Actividad *</label>
+                  <input
+                    type="text"
+                    value={editAssignmentForm.title}
+                    onChange={(e) => setEditAssignmentForm(prev => ({ ...prev, title: e.target.value }))}
+                    className="w-full bg-[#0e0408] border border-[#381a25] rounded-lg px-3 py-2 text-xs text-white"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Tipo</label>
+                    <select
+                      value={editAssignmentForm.type}
+                      onChange={(e) => setEditAssignmentForm(prev => ({ ...prev, type: e.target.value }))}
+                      className="w-full bg-[#0e0408] border border-[#381a25] rounded-lg px-3 py-2 text-xs text-white font-mono"
+                    >
+                      <option value="TASK">Tarea (TASK)</option>
+                      <option value="TRAINING">Entrenamiento (TRAINING)</option>
+                      <option value="RITUAL">Ritual (RITUAL)</option>
+                      <option value="PRIVILEGE">Privilegio (PRIVILEGE)</option>
+                      <option value="PUNISHMENT">Castigo (PUNISHMENT)</option>
+                      <option value="REWARD">Recompensa (REWARD)</option>
+                      <option value="GOAL">Meta / Escalafón (GOAL)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Prioridad</label>
+                    <select
+                      value={editAssignmentForm.priority}
+                      onChange={(e) => setEditAssignmentForm(prev => ({ ...prev, priority: e.target.value }))}
+                      className="w-full bg-[#0e0408] border border-[#381a25] rounded-lg px-3 py-2 text-xs text-white font-mono"
+                    >
+                      {PRIORITY_OPTIONS.map(opt => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Fecha Límite</label>
+                    <input
+                      type="date"
+                      value={editAssignmentForm.dueDate}
+                      onChange={(e) => setEditAssignmentForm(prev => ({ ...prev, dueDate: e.target.value }))}
+                      className="w-full bg-[#0e0408] border border-[#381a25] rounded-lg px-3 py-2 text-xs text-white font-mono"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Puntos XP</label>
+                    <input
+                      type="number"
+                      value={editAssignmentForm.pointsAwarded}
+                      onChange={(e) => setEditAssignmentForm(prev => ({ ...prev, pointsAwarded: e.target.value }))}
+                      className="w-full bg-[#0e0408] border border-[#381a25] rounded-lg px-3 py-2 text-xs text-white font-mono"
+                    />
+                  </div>
+                </div>
+
+                {(inspectIsScheduled || editAssignmentForm.startDate) && (
+                  <div className="rounded-lg border border-purple-500/30 bg-purple-950/15 p-3 space-y-1.5">
+                    <label className="block text-[10px] font-mono text-purple-300 uppercase">Inicio Programado</label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="datetime-local"
+                        value={editAssignmentForm.startDate}
+                        onChange={(e) => setEditAssignmentForm(prev => ({ ...prev, startDate: e.target.value }))}
+                        className="flex-1 bg-[#0e0408] border border-[#381a25] rounded-lg px-3 py-2 text-xs text-white font-mono"
+                      />
+                      {editAssignmentForm.startDate && (
+                        <button
+                          type="button"
+                          onClick={() => setEditAssignmentForm(prev => ({ ...prev, startDate: '' }))}
+                          className="text-[11px] font-mono text-gray-400 hover:text-white underline shrink-0"
+                        >
+                          Quitar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[10px] font-mono text-gray-400 uppercase mb-1">Instrucciones Específicas</label>
+                  <textarea
+                    rows={3}
+                    value={editAssignmentForm.customInstructions}
+                    onChange={(e) => setEditAssignmentForm(prev => ({ ...prev, customInstructions: e.target.value }))}
+                    placeholder="Instrucciones detalladas para el sumiso..."
+                    className="w-full bg-[#0e0408] border border-[#381a25] rounded-lg px-3 py-2 text-xs text-white"
+                  />
+                </div>
               </div>
+            ) : (
+              <>
+                {inspectingAssignment.customInstructions && (
+                  <div className="p-3 rounded-xl bg-[#180a11] border border-[#381a25] space-y-1">
+                    <span className="text-[10px] font-mono uppercase text-gray-400 font-bold">Instrucciones</span>
+                    <p className="text-xs text-gray-200 whitespace-pre-line">{inspectingAssignment.customInstructions}</p>
+                  </div>
+                )}
+              </>
             )}
 
             {/* Entrega / Pruebas del Sumiso */}
@@ -3047,26 +3549,53 @@ export function MemberCrmModal({
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-[#2d151e]">
-              <button
-                type="button"
-                onClick={() => setInspectingAssignment(null)}
-                className="py-2 px-4 rounded-lg bg-dark-900 border border-gray-700 text-gray-300 text-xs font-bold"
-              >
-                Cerrar
-              </button>
-              <button
-                type="button"
-                disabled={savingAssignmentDetail}
-                onClick={handleSaveAssignmentDetail}
-                className="py-2 px-5 rounded-lg bg-gold-500 hover:bg-gold-400 text-dark-950 font-bold text-xs uppercase disabled:opacity-50"
-              >
-                {savingAssignmentDetail ? 'Guardando...' : 'Guardar Adjuntos y Feedback'}
-              </button>
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-[#2d151e]">
+              {isEditingAssignment ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleCancelEditAssignment}
+                    disabled={savingAssignmentDetail}
+                    className="py-2 px-4 rounded-lg bg-dark-900 border border-gray-700 text-gray-300 text-xs font-bold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingAssignmentDetail}
+                    onClick={handleSaveAssignmentDetail}
+                    className="py-2 px-5 rounded-lg bg-gold-500 hover:bg-gold-400 text-dark-950 font-bold text-xs uppercase disabled:opacity-50"
+                  >
+                    {savingAssignmentDetail ? 'Guardando...' : 'Guardar Cambios'}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInspectingAssignment(null);
+                      setIsEditingAssignment(false);
+                    }}
+                    className="py-2 px-4 rounded-lg bg-dark-900 border border-gray-700 text-gray-300 text-xs font-bold"
+                  >
+                    Cerrar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingAssignmentDetail}
+                    onClick={handleSaveAssignmentDetail}
+                    className="py-2 px-5 rounded-lg bg-gold-500 hover:bg-gold-400 text-dark-950 font-bold text-xs uppercase disabled:opacity-50"
+                  >
+                    {savingAssignmentDetail ? 'Guardando...' : 'Guardar Adjuntos y Feedback'}
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
     </div>
   );

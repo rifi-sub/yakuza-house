@@ -1,8 +1,14 @@
-import React from 'react';
-import { ShoppingCart, Eye, Star, Video, ShoppingBag } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { ShoppingCart, Eye, Star, Video, ShoppingBag, Play } from 'lucide-react';
 import { resolveMediaUrl } from '../config';
 
-export default function ItemCard({ item, onBuyNow, onViewDetails, onAddToCart }) {
+function parseCfg(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw); } catch { return {}; }
+}
+
+export default function ItemCard({ item, onBuyNow, onViewDetails, onAddToCart, onPlayRoulette }) {
   // Parsear imágenes si es JSON string
   let imageList = [];
   try {
@@ -16,6 +22,45 @@ export default function ItemCard({ item, onBuyNow, onViewDetails, onAddToCart })
 
   const hasVideos = item.media?.some(m => m.type === 'VIDEO');
   const isAvailable = item.status === 'AVAILABLE' || !item.status;
+
+  const productType = (item.productType || 'PHYSICAL').toUpperCase();
+  const cfg = useMemo(() => parseCfg(item.purchaseConfig), [item.purchaseConfig]);
+
+  const priceDisplay = useMemo(() => {
+    if (productType === 'ROULETTE') {
+      const sp = Number(cfg.spinPrice ?? item.basePrice ?? 5);
+      return { tag: `${sp}€`, hint: `🎡 Ruleta · ${sp}€/tirada` };
+    }
+    if (productType === 'CUSTOM_VIDEO' || productType === 'CUSTOM_AUDIO') {
+      const ppm = Number(cfg.pricePerMinute ?? item.basePrice ?? 15);
+      const minM = Math.max(1, Number(cfg.minMinutes || 1));
+      return { tag: `${ppm}€/min`, hint: `${ppm}€/min · mín. ${minM} min` };
+    }
+    if (productType === 'SUBSCRIPTION') {
+      const monthly = Number(cfg.monthlyPrice ?? item.basePrice ?? 0);
+      const mpValues = cfg.monthPrices ? Object.values(cfg.monthPrices).map(Number).filter(n => n > 0) : [];
+      const minVal = mpValues.length > 0 ? Math.min(...mpValues) : monthly;
+      return {
+        tag: mpValues.length > 0 ? `Desde ${minVal}€` : `${monthly}€/mes`,
+        hint: `${cfg.platform || 'VIP'} · ${monthly}€/mes`
+      };
+    }
+    if (productType === 'BILL') {
+      const monthly = Number(cfg.monthlyAmount ?? item.basePrice ?? 0);
+      return { tag: `${monthly}€/mes`, hint: `Financiable 1-12 meses` };
+    }
+    if (productType === 'PHYSICAL' && Array.isArray(cfg.variants) && cfg.variants.length > 0) {
+      const activeVars = cfg.variants.filter(v => v.available !== false);
+      if (activeVars.length > 0) {
+        const minV = Math.min(...activeVars.map(v => Number(v.price) || item.basePrice));
+        return {
+          tag: `Desde ${minV}€`,
+          hint: `${activeVars.length} ${activeVars.length === 1 ? 'opción' : 'opciones'}`
+        };
+      }
+    }
+    return { tag: `${item.basePrice}€`, hint: null };
+  }, [productType, cfg, item.basePrice]);
 
   return (
     <div className="legibility-shield rounded-xl overflow-hidden artdeco-corners border border-gold-500/30 hover:border-gold-400 transition-all duration-300 flex flex-col group hover:shadow-2xl hover:shadow-gold-500/10">
@@ -61,8 +106,8 @@ export default function ItemCard({ item, onBuyNow, onViewDetails, onAddToCart })
 
         {/* Price Floating Tag */}
         <div className="absolute bottom-3 right-3 bg-dark-950/95 backdrop-blur-md px-3.5 py-1 rounded-lg border border-gold-500/50 shadow-lg">
-          <span className="font-sans font-black text-lg text-gold-300">
-            {item.basePrice}€
+          <span className="font-sans font-black text-base sm:text-lg text-gold-300">
+            {priceDisplay.tag}
           </span>
         </div>
       </div>
@@ -70,11 +115,19 @@ export default function ItemCard({ item, onBuyNow, onViewDetails, onAddToCart })
       {/* Content */}
       <div className="p-5 flex-1 flex flex-col justify-between bg-dark-950/60">
         <div>
-          {item.category && (
-            <span className="text-[10px] font-sans text-gold-400 uppercase tracking-widest block mb-1">
-              ✦ {item.category.name}
-            </span>
-          )}
+          <div className="flex items-center justify-between gap-2 mb-1">
+            {item.category && (
+              <span className="text-[10px] font-sans text-gold-400 uppercase tracking-widest block truncate">
+                ✦ {item.category.name}
+              </span>
+            )}
+            {priceDisplay.hint && (
+              <span className="text-[10px] font-mono text-gold-300 bg-gold-500/10 border border-gold-500/25 px-2 py-0.5 rounded shrink-0">
+                {priceDisplay.hint}
+              </span>
+            )}
+          </div>
+
           <h3 
             onClick={() => onViewDetails(item)}
             className="font-sans font-bold text-lg text-ivory-200 group-hover:text-gold-300 transition-colors cursor-pointer mb-1 line-clamp-1"
@@ -115,33 +168,46 @@ export default function ItemCard({ item, onBuyNow, onViewDetails, onAddToCart })
             <Eye className="w-4 h-4" />
           </button>
 
-          {onAddToCart && (
+          {productType === 'ROULETTE' && onPlayRoulette ? (
             <button
-              onClick={() => onAddToCart(item)}
-              disabled={!isAvailable}
-              className={`p-2.5 rounded-lg border transition-colors ${
-                isAvailable
-                  ? 'border-gold-500/40 text-gold-300 hover:bg-bordeaux-600/40 hover:border-gold-400 cursor-pointer'
-                  : 'border-gray-800 text-gray-600 cursor-not-allowed'
-              }`}
-              title="Añadir a la Cesta"
+              type="button"
+              onClick={() => onPlayRoulette(item)}
+              className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg font-sans font-bold text-xs uppercase tracking-wider bg-gradient-to-r from-bordeaux-700 via-bordeaux-600 to-gold-600 hover:from-bordeaux-600 hover:to-gold-500 text-white border border-gold-400/50 shadow-md transition-all"
             >
-              <ShoppingBag className="w-4 h-4" />
+              <Play className="w-3.5 h-3.5 fill-current" />
+              Jugar Ruleta
             </button>
-          )}
+          ) : (
+            <>
+              {onAddToCart && (
+                <button
+                  onClick={() => onAddToCart(item)}
+                  disabled={!isAvailable}
+                  className={`p-2.5 rounded-lg border transition-colors ${
+                    isAvailable
+                      ? 'border-gold-500/40 text-gold-300 hover:bg-bordeaux-600/40 hover:border-gold-400 cursor-pointer'
+                      : 'border-gray-800 text-gray-600 cursor-not-allowed'
+                  }`}
+                  title="Añadir a la Cesta"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                </button>
+              )}
 
-          <button
-            onClick={() => onBuyNow(item)}
-            disabled={!isAvailable}
-            className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg font-sans font-bold text-xs uppercase tracking-widest transition-all shadow-md ${
-              isAvailable
-                ? 'bg-gradient-to-r from-bordeaux-700 via-bordeaux-600 to-bordeaux-500 hover:from-bordeaux-600 hover:to-bordeaux-400 text-ivory-100 border border-gold-500/40 shadow-bordeaux-700/50 hover:shadow-gold-500/20 cursor-pointer active:scale-95'
-                : 'bg-gray-900 text-gray-600 cursor-not-allowed border border-gray-800'
-            }`}
-          >
-            <ShoppingCart className="w-3.5 h-3.5 text-gold-400" />
-            Comprar
-          </button>
+              <button
+                onClick={() => onBuyNow(item)}
+                disabled={!isAvailable}
+                className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg font-sans font-bold text-xs uppercase tracking-widest transition-all shadow-md ${
+                  isAvailable
+                    ? 'bg-gradient-to-r from-bordeaux-700 via-bordeaux-600 to-bordeaux-500 hover:from-bordeaux-600 hover:to-bordeaux-400 text-ivory-100 border border-gold-500/40 shadow-bordeaux-700/50 hover:shadow-gold-500/20 cursor-pointer active:scale-95'
+                    : 'bg-gray-900 text-gray-600 cursor-not-allowed border border-gray-800'
+                }`}
+              >
+                <ShoppingCart className="w-3.5 h-3.5 text-gold-400" />
+                Comprar
+              </button>
+            </>
+          )}
         </div>
       </div>
 

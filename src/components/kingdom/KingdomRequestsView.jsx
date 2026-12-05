@@ -5,7 +5,9 @@ import { API_BASE } from '../../config';
 export function KingdomRequestsView({ token, onMemberCreated }) {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [viewMode, setViewMode] = useState('table'); // 'table' o 'cards'
+  const [viewMode, setViewMode] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'table'
+  ); // 'table' o 'cards'
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [groupFilter, setGroupFilter] = useState('ALL');
   const [search, setSearch] = useState('');
@@ -109,7 +111,7 @@ export function KingdomRequestsView({ token, onMemberCreated }) {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Toggle Vista */}
           <div className="flex bg-dark-900 p-0.5 rounded-lg border border-gray-700">
             <button
@@ -398,7 +400,7 @@ export function KingdomRequestsView({ token, onMemberCreated }) {
                   </div>
 
                   {isPending && (
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         onClick={() => handleApprove(req.id, req.alias)}
                         className="py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-sans font-bold text-xs uppercase flex items-center gap-1 shadow-md"

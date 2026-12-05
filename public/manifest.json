@@ -1,0 +1,25 @@
+{
+  "name": "Yakuza House — El Reino",
+  "short_name": "Yakuza House",
+  "description": "Casa de la Princesa Yakuza — Portal Privado del Reino y Boutique Fetish Exclusiva.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#070305",
+  "theme_color": "#070305",
+  "icons": [
+    {
+      "src": "/yakuza-house-logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/yakuza-house-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

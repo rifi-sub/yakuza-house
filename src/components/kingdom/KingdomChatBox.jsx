@@ -173,12 +173,14 @@ export function KingdomChatBox({
       setSocketConnected(true);
       setErrorMsg('');
       newSocket.emit('join_chat', { memberId });
-      // Marcar leídos al conectar
-      newSocket.emit('mark_as_read', { memberId });
+      // Marcar leídos al conectar solo si la pestaña/app está visible
+      if (!document.hidden) {
+        newSocket.emit('mark_as_read', { memberId });
+      }
     });
 
     newSocket.on('disconnect', () => {
-      if (!isComponentMounted.current) setSocketConnected(false);
+      if (isComponentMounted.current) setSocketConnected(false);
     });
 
     // Nuevo mensaje entrante
@@ -195,10 +197,10 @@ export function KingdomChatBox({
           setPinnedMessages((prev) => [msg, ...prev.filter((p) => p.id !== msg.id)]);
         }
 
-        // Si el mensaje es del otro interlocutor, marcar como leído
+        // Si el mensaje es del otro interlocutor, marcar como leído solo si la pestaña/app está visible
         const isFromOther = (userRole === 'ADMIN' && msg.senderRole === 'MEMBER') ||
                             (userRole === 'MEMBER' && msg.senderRole === 'ADMIN');
-        if (isFromOther) {
+        if (isFromOther && !document.hidden) {
           newSocket.emit('mark_as_read', { memberId });
         }
 
@@ -281,8 +283,16 @@ export function KingdomChatBox({
       }
     });
 
+    const handleVisibilityChange = () => {
+      if (!document.hidden && socketRef.current && socketRef.current.connected) {
+        socketRef.current.emit('mark_as_read', { memberId });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
       isComponentMounted.current = false;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (newSocket) {
         newSocket.emit('leave_chat', { memberId });
         newSocket.disconnect();
@@ -576,9 +586,9 @@ export function KingdomChatBox({
     <div className={`flex flex-col bg-[#080305] border border-gold-500/25 rounded-2xl overflow-hidden shadow-2xl ${heightClass} text-[#f4ebd9]`}>
       
       {/* 1. CABECERA ELEGANTE DEL CHAT */}
-      <div className="bg-[#12070c] border-b border-gold-500/30 px-4 py-3 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="relative">
+      <div className="bg-[#12070c] border-b border-gold-500/30 px-3 sm:px-4 py-3 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="relative shrink-0">
             <div className="w-10 h-10 rounded-full border border-gold-500/40 bg-gradient-to-br from-bordeaux-950 to-dark-950 flex items-center justify-center shadow-md">
               {userRole === 'ADMIN' ? (
                 <User className="w-5 h-5 text-gold-400" />
@@ -597,21 +607,21 @@ export function KingdomChatBox({
             />
           </div>
 
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="font-brand font-bold text-sm text-gold-300">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <h3 className="font-brand font-bold text-sm text-gold-300 truncate">
                 {userRole === 'ADMIN' 
                   ? `${memberInfo?.memberNumber || '#'} ${memberInfo?.alias || 'Sumiso'}` 
                   : 'Yakuza Princess'}
               </h3>
-              <span className="text-[10px] font-mono tracking-widest px-2 py-0.5 rounded-full bg-gold-500/10 text-gold-400 border border-gold-500/30 uppercase">
+              <span className="hidden sm:inline-block shrink-0 text-[10px] font-mono tracking-widest px-2 py-0.5 rounded-full bg-gold-500/10 text-gold-400 border border-gold-500/30 uppercase">
                 {userRole === 'ADMIN' ? (memberInfo?.internalName || 'Expediente') : 'Línea del Trono'}
               </span>
             </div>
 
-            <p className="text-[11px] font-mono flex items-center gap-1.5 text-gray-400">
-              <span className={`w-1.5 h-1.5 rounded-full ${isOtherOnline ? 'bg-emerald-400' : 'bg-gray-500'}`} />
-              <span>
+            <p className="text-[11px] font-mono flex items-center gap-1.5 text-gray-400 truncate">
+              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isOtherOnline ? 'bg-emerald-400' : 'bg-gray-500'}`} />
+              <span className="truncate">
                 {userRole === 'ADMIN' 
                   ? (isOtherOnline ? 'Sumiso conectado al Portal' : 'Sumiso desconectado')
                   : (isOtherOnline ? 'La Princesa está en el Trono' : 'La Princesa atenderá su mensaje')}
@@ -865,11 +875,11 @@ export function KingdomChatBox({
                       </span>
                     )}
 
-                    {/* Botón pin para Admin en hover */}
+                    {/* Botón pin para Admin visible en móvil y en hover desktop */}
                     {userRole === 'ADMIN' && (
                       <button
                         onClick={() => handleTogglePin(msg.id, msg.isPinned)}
-                        className="opacity-0 group-hover:opacity-100 ml-2 text-gray-400 hover:text-gold-300 transition-opacity"
+                        className="opacity-100 md:opacity-0 md:group-hover:opacity-100 ml-2 text-gray-400 hover:text-gold-300 transition-opacity"
                         title={msg.isPinned ? 'Desfijar orden' : 'Fijar como orden directa'}
                       >
                         <Pin className="w-3 h-3" />

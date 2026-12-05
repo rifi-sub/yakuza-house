@@ -302,7 +302,7 @@ export default function GiveawayPage({
                 <p className="text-[11px] font-mono text-gray-400">
                   Pedido Nº: <span className="text-gold-400 font-bold">{lastPurchased.orderNumber}</span> · Total: {lastPurchased.totalAmount.toFixed(2)}€
                 </p>
-                <div className="pt-2 flex justify-center gap-3">
+                <div className="pt-2 flex flex-wrap justify-center gap-3">
                   {onOrderComplete && (
                     <button
                       onClick={() => onOrderComplete(lastPurchased.orderNumber)}
@@ -404,7 +404,7 @@ export default function GiveawayPage({
 
             {/* Filtros de Pestañas & Búsqueda */}
             <div className="flex flex-col sm:flex-row justify-between items-center gap-4 border-t border-b border-gold-500/20 py-4">
-              <div className="flex gap-2">
+              <div className="flex flex-wrap justify-center sm:justify-start gap-2 w-full sm:w-auto">
                 <button
                   onClick={() => setNumberTab('all')}
                   className={`px-4 py-2 rounded-lg font-sans text-xs uppercase tracking-wider transition-all ${

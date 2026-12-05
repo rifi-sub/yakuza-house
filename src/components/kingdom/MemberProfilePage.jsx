@@ -3,13 +3,23 @@ import {
   Castle, Crown, CheckCircle, ShieldAlert, Key, LogIn, Sparkles, Send, 
   Lock, BookOpen, Clock, Award, Check, RefreshCw, AlertCircle, ChevronRight, 
   User, Shield, Calendar, ArrowRight, ArrowLeft, ExternalLink, ScrollText,
-  FileText, MessageSquare, AlertTriangle, Star, Zap, MessageCircle, Trophy, CreditCard
+  FileText, MessageSquare, AlertTriangle, Star, Zap, MessageCircle, Trophy, CreditCard,
+  Bell, BellOff
 } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { API_BASE, safeFetchJson } from '../../config';
 import { KingdomChatBox } from './KingdomChatBox';
 import { KingdomRankingSection } from './KingdomRankingSection';
 import { TaskMediaGallery, TaskMediaUploader, parseTaskMedia } from './TaskMediaGallery';
+import { getPriorityMeta, getPriorityRank } from '../../utils/priorityUtils';
+import {
+  isPushSupported,
+  isIosNonStandalone,
+  getExistingPushSubscription,
+  subscribeToKingdomPush,
+  unsubscribeFromKingdomPush,
+  sendTestKingdomPush
+} from '../../utils/pushNotifications';
 
 const JOURNAL_CATEGORIES = [
   { id: 'ACUERDO', label: 'Acuerdo & Límites', icon: '📜', color: 'border-amber-500/50 text-amber-300 bg-amber-950/40' },
@@ -24,6 +34,7 @@ const JOURNAL_CATEGORIES = [
 
 export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [tab, setTab] = useState('profile'); // 'profile', 'login', 'request'
   const [member, setMember] = useState(currentMember);
   const [groups, setGroups] = useState([]);
@@ -40,8 +51,88 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
   const [submittingTask, setSubmittingTask] = useState(false);
   const [taskFeedback, setTaskFeedback] = useState('');
 
-  // Perfil view sections: 'tasks' | 'journal' | 'rules'
-  const [activeSection, setActiveSection] = useState('tasks');
+  // Perfil view sections: 'tasks' | 'journal' | 'rules' | 'payments' | 'chat' | 'ranking'
+  const [activeSection, setActiveSection] = useState(() => {
+    const param = searchParams.get('section') || searchParams.get('tab');
+    return ['tasks', 'journal', 'rules', 'payments', 'chat', 'ranking'].includes(param) ? param : 'tasks';
+  });
+
+  // Estado Push Notifications
+  const [pushSupported] = useState(() => isPushSupported());
+  const [iosNeedsInstall] = useState(() => isIosNonStandalone());
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushTesting, setPushTesting] = useState(false);
+  const [pushStatus, setPushStatus] = useState({ type: '', text: '' });
+  const [notifPermission, setNotifPermission] = useState(() =>
+    typeof Notification !== 'undefined' ? Notification.permission : 'default'
+  );
+
+  // Sincronizar ?section= / ?tab= (p. ej. al abrir /perfil?section=chat desde una notificación)
+  useEffect(() => {
+    const param = searchParams.get('section') || searchParams.get('tab');
+    if (['tasks', 'journal', 'rules', 'payments', 'chat', 'ranking'].includes(param)) {
+      setActiveSection(param);
+    }
+  }, [searchParams]);
+
+  // Comprobar suscripción Push actual
+  useEffect(() => {
+    let active = true;
+    if (pushSupported) {
+      getExistingPushSubscription().then((sub) => {
+        if (active) {
+          setPushSubscribed(Boolean(sub));
+          if (typeof Notification !== 'undefined') {
+            setNotifPermission(Notification.permission);
+          }
+        }
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [pushSupported]);
+
+  const handleTogglePush = async () => {
+    if (pushBusy) return;
+    const memberToken = localStorage.getItem('yakuza_member_token');
+    setPushBusy(true);
+    setPushStatus({ type: '', text: '' });
+    try {
+      if (pushSubscribed) {
+        await unsubscribeFromKingdomPush(memberToken);
+        setPushSubscribed(false);
+        setPushStatus({ type: 'info', text: 'Notificaciones desactivadas en este dispositivo.' });
+      } else {
+        await subscribeToKingdomPush(memberToken);
+        setPushSubscribed(true);
+        setPushStatus({ type: 'success', text: '¡Notificaciones activadas! Recibirás alertas cuando la Princesa escriba.' });
+      }
+    } catch (err) {
+      setPushStatus({ type: 'error', text: err.message || 'No se pudieron activar las notificaciones.' });
+    } finally {
+      if (typeof Notification !== 'undefined') {
+        setNotifPermission(Notification.permission);
+      }
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    if (pushTesting) return;
+    const memberToken = localStorage.getItem('yakuza_member_token');
+    setPushTesting(true);
+    setPushStatus({ type: '', text: '' });
+    try {
+      await sendTestKingdomPush(memberToken);
+      setPushStatus({ type: 'success', text: 'Notificación de prueba enviada al dispositivo.' });
+    } catch (err) {
+      setPushStatus({ type: 'error', text: err.message || 'Error al enviar notificación de prueba.' });
+    } finally {
+      setPushTesting(false);
+    }
+  };
   const [journalEntries, setJournalEntries] = useState([]);
   const [loadingJournal, setLoadingJournal] = useState(false);
   const [journalCategoryFilter, setJournalCategoryFilter] = useState('ALL');
@@ -376,12 +467,23 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
     ['COMPLETED_ON_TIME', 'COMPLETED_LATE', 'COMPLETED'].includes(task.status)
   ).length;
 
-  const filteredAssignments = assignments.filter(task => {
-    const isCompleted = ['COMPLETED_ON_TIME', 'COMPLETED_LATE', 'COMPLETED'].includes(task.status);
-    if (taskFilter === 'pending') return !isCompleted;
-    if (taskFilter === 'completed') return isCompleted;
-    return true;
-  });
+  const filteredAssignments = assignments
+    .filter(task => {
+      const isCompleted = ['COMPLETED_ON_TIME', 'COMPLETED_LATE', 'COMPLETED'].includes(task.status);
+      if (taskFilter === 'pending') return !isCompleted;
+      if (taskFilter === 'completed') return isCompleted;
+      return true;
+    })
+    .sort((a, b) => {
+      const aCompleted = ['COMPLETED_ON_TIME', 'COMPLETED_LATE', 'COMPLETED'].includes(a.status);
+      const bCompleted = ['COMPLETED_ON_TIME', 'COMPLETED_LATE', 'COMPLETED'].includes(b.status);
+      if (aCompleted !== bCompleted) return aCompleted ? 1 : -1;
+      if (!aCompleted) {
+        const rankDiff = getPriorityRank(b.priority) - getPriorityRank(a.priority);
+        if (rankDiff !== 0) return rankDiff;
+      }
+      return new Date(b.assignedAt || b.createdAt || 0) - new Date(a.assignedAt || a.createdAt || 0);
+    });
 
   // Entradas de diario filtradas
   const filteredJournal = journalEntries.filter(entry => {
@@ -396,36 +498,37 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
     <div className="min-h-screen w-full bg-[#070305] text-[#f4ebd9] flex flex-col font-sans select-none selection:bg-gold-500 selection:text-dark-950">
       
       {/* 1. TOP BAR SOLEMNE DEL REINO */}
-      <header className="w-full bg-[#0d0509]/95 backdrop-blur-md border-b border-gold-500/30 px-4 sm:px-8 py-3.5 flex items-center justify-between sticky top-0 z-40 shadow-2xl">
-        <div className="flex items-center gap-3">
+      <header className="w-full bg-[#0d0509]/95 backdrop-blur-md border-b border-gold-500/30 px-3 sm:px-8 py-3 sm:py-3.5 flex items-center justify-between gap-2 sticky top-0 z-40 shadow-2xl">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <Link 
             to="/" 
-            className="flex items-center gap-2.5 group cursor-pointer"
+            className="flex items-center gap-2 sm:gap-2.5 group cursor-pointer min-w-0"
             title="Ir a Yakuza House"
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-bordeaux-800 to-gold-500/80 p-0.5 shadow-lg shadow-gold-500/20 group-hover:scale-105 transition-transform">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-tr from-bordeaux-800 to-gold-500/80 p-0.5 shadow-lg shadow-gold-500/20 group-hover:scale-105 transition-transform shrink-0">
               <div className="w-full h-full bg-dark-950 rounded-[10px] flex items-center justify-center">
                 <Crown className="w-4 h-4 text-gold-400" />
               </div>
             </div>
-            <div>
-              <span className="font-brand font-black text-sm tracking-[0.2em] text-white group-hover:text-gold-300 transition-colors uppercase block leading-tight">
+            <div className="min-w-0">
+              <span className="font-brand font-black text-xs sm:text-sm tracking-[0.12em] sm:tracking-[0.2em] text-white group-hover:text-gold-300 transition-colors uppercase block leading-tight truncate">
                 DOMINIUM <span className="text-gold-400">· REINO</span>
               </span>
-              <span className="text-[9px] tracking-[0.25em] text-gold-500/80 uppercase font-mono block">
+              <span className="hidden sm:block text-[9px] tracking-[0.25em] text-gold-500/80 uppercase font-mono">
                 Casa de la Princesa Yakuza
               </span>
             </div>
           </Link>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
           <Link
             to="/tienda"
-            className="hidden sm:inline-flex items-center gap-1.5 py-1.5 px-3 rounded-lg border border-gold-500/30 bg-dark-950/70 hover:bg-gold-500/10 text-xs font-mono text-gold-300 transition-all"
+            className="inline-flex items-center gap-1 sm:gap-1.5 py-1.5 px-2.5 sm:px-3 rounded-lg border border-gold-500/30 bg-dark-950/70 hover:bg-gold-500/10 text-xs font-mono text-gold-300 transition-all"
           >
-            <ArrowLeft className="w-3.5 h-3.5 text-gold-400" />
-            <span>Volver a la Tienda</span>
+            <ArrowLeft className="w-3.5 h-3.5 text-gold-400 shrink-0" />
+            <span className="sm:hidden">Tienda</span>
+            <span className="hidden sm:inline">Volver a la Tienda</span>
           </Link>
 
           {member && (
@@ -442,31 +545,34 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
           {member ? (
             <button
               onClick={handleLogout}
-              className="py-1.5 px-3 rounded-lg border border-crimson-500/40 bg-crimson-950/30 hover:bg-crimson-900/50 text-crimson-300 text-xs font-mono transition-all"
+              className="py-1.5 px-2.5 sm:px-3 rounded-lg border border-crimson-500/40 bg-crimson-950/30 hover:bg-crimson-900/50 text-crimson-300 text-xs font-mono transition-all whitespace-nowrap"
             >
-              Cerrar Sesión
+              <span className="sm:hidden">Salir</span>
+              <span className="hidden sm:inline">Cerrar Sesión</span>
             </button>
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 onClick={() => setTab('login')}
-                className={`py-1.5 px-3 rounded-lg text-xs font-mono transition-all ${
+                className={`py-1.5 px-2.5 sm:px-3 rounded-lg text-xs font-mono transition-all whitespace-nowrap ${
                   tab === 'login'
                     ? 'bg-gold-500 text-dark-950 font-bold'
                     : 'text-gray-400 hover:text-white border border-gray-800'
                 }`}
               >
-                Acceso Miembros
+                <span className="sm:hidden">Entrar</span>
+                <span className="hidden sm:inline">Acceso Miembros</span>
               </button>
               <button
                 onClick={() => setTab('request')}
-                className={`py-1.5 px-3 rounded-lg text-xs font-mono transition-all ${
+                className={`py-1.5 px-2.5 sm:px-3 rounded-lg text-xs font-mono transition-all whitespace-nowrap ${
                   tab === 'request'
                     ? 'bg-gold-500 text-dark-950 font-bold'
                     : 'text-gold-400 hover:text-gold-300 border border-gold-500/30'
                 }`}
               >
-                Solicitar Admisión
+                <span className="sm:hidden">Solicitar</span>
+                <span className="hidden sm:inline">Solicitar Admisión</span>
               </button>
             </div>
           )}
@@ -647,10 +753,10 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
                 </div>
 
                 {/* SELECTOR DE SECCIONES (TABS DE PANTALLA COMPLETA) */}
-                <div className="flex flex-wrap items-center gap-2 border-b border-gray-800 pb-2">
+                <div className="flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-2 border-b border-gray-800 pb-2 no-scrollbar">
                   <button
                     onClick={() => setActiveSection('ranking')}
-                    className={`py-2.5 px-5 rounded-xl font-mono text-xs uppercase tracking-wider font-bold transition-all flex items-center gap-2 ${
+                    className={`py-2 px-3.5 sm:py-2.5 sm:px-5 rounded-xl font-mono text-xs uppercase tracking-wider font-bold transition-all flex items-center gap-2 whitespace-nowrap shrink-0 ${
                       activeSection === 'ranking'
                         ? 'bg-gradient-to-r from-gold-500 to-amber-400 text-dark-950 shadow-lg shadow-gold-500/25'
                         : 'bg-dark-950 text-gold-300 hover:text-white border border-gold-500/40'
@@ -662,7 +768,7 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
 
                   <button
                     onClick={() => setActiveSection('tasks')}
-                    className={`py-2.5 px-5 rounded-xl font-mono text-xs uppercase tracking-wider font-bold transition-all flex items-center gap-2 ${
+                    className={`py-2 px-3.5 sm:py-2.5 sm:px-5 rounded-xl font-mono text-xs uppercase tracking-wider font-bold transition-all flex items-center gap-2 whitespace-nowrap shrink-0 ${
                       activeSection === 'tasks'
                         ? 'bg-gold-500 text-dark-950 shadow-lg shadow-gold-500/20'
                         : 'bg-dark-950 text-gray-400 hover:text-white border border-gray-800'
@@ -674,7 +780,7 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
 
                   <button
                     onClick={() => setActiveSection('journal')}
-                    className={`py-2.5 px-5 rounded-xl font-mono text-xs uppercase tracking-wider font-bold transition-all flex items-center gap-2 ${
+                    className={`py-2 px-3.5 sm:py-2.5 sm:px-5 rounded-xl font-mono text-xs uppercase tracking-wider font-bold transition-all flex items-center gap-2 whitespace-nowrap shrink-0 ${
                       activeSection === 'journal'
                         ? 'bg-gold-500 text-dark-950 shadow-lg shadow-gold-500/20'
                         : 'bg-dark-950 text-gray-400 hover:text-white border border-gray-800'
@@ -686,7 +792,7 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
 
                   <button
                     onClick={() => setActiveSection('rules')}
-                    className={`py-2.5 px-5 rounded-xl font-mono text-xs uppercase tracking-wider font-bold transition-all flex items-center gap-2 ${
+                    className={`py-2 px-3.5 sm:py-2.5 sm:px-5 rounded-xl font-mono text-xs uppercase tracking-wider font-bold transition-all flex items-center gap-2 whitespace-nowrap shrink-0 ${
                       activeSection === 'rules'
                         ? 'bg-gold-500 text-dark-950 shadow-lg shadow-gold-500/20'
                         : 'bg-dark-950 text-gray-400 hover:text-white border border-gray-800'
@@ -698,7 +804,7 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
 
                   <button
                     onClick={() => setActiveSection('payments')}
-                    className={`py-2.5 px-5 rounded-xl font-mono text-xs uppercase tracking-wider font-bold transition-all flex items-center gap-2 ${
+                    className={`py-2 px-3.5 sm:py-2.5 sm:px-5 rounded-xl font-mono text-xs uppercase tracking-wider font-bold transition-all flex items-center gap-2 whitespace-nowrap shrink-0 ${
                       activeSection === 'payments'
                         ? 'bg-gold-500 text-dark-950 shadow-lg shadow-gold-500/20'
                         : 'bg-dark-950 text-gray-400 hover:text-white border border-gray-800'
@@ -710,7 +816,7 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
 
                   <button
                     onClick={() => setActiveSection('chat')}
-                    className={`py-2.5 px-5 rounded-xl font-mono text-xs uppercase tracking-wider font-bold transition-all flex items-center gap-2 relative ${
+                    className={`py-2 px-3.5 sm:py-2.5 sm:px-5 rounded-xl font-mono text-xs uppercase tracking-wider font-bold transition-all flex items-center gap-2 relative whitespace-nowrap shrink-0 ${
                       activeSection === 'chat'
                         ? 'bg-gold-500 text-dark-950 shadow-lg shadow-gold-500/20'
                         : 'bg-dark-950 text-gray-400 hover:text-white border border-gray-800'
@@ -769,20 +875,28 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {filteredAssignments.map((task) => {
                           const isCompleted = ['COMPLETED_ON_TIME', 'COMPLETED_LATE', 'COMPLETED'].includes(task.status);
+                          const priorityMeta = getPriorityMeta(task.priority);
+                          const isOverdue = !isCompleted && task.dueDate && new Date(task.dueDate).getTime() < Date.now();
                           return (
                             <div 
                               key={task.id}
                               className={`p-5 rounded-2xl border transition-all flex flex-col justify-between gap-4 ${
                                 isCompleted 
                                   ? 'bg-dark-950/60 border-emerald-500/30' 
+                                  : priorityMeta.value === 'URGENT'
+                                  ? 'bg-dark-950/95 border-red-500/50 shadow-lg shadow-red-950/30'
                                   : 'bg-dark-950/90 border-gold-500/30 shadow-lg'
                               }`}
                             >
                               <div className="space-y-3">
                                 <div className="flex items-start justify-between gap-2">
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex flex-wrap items-center gap-1.5">
                                     <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase font-bold bg-gold-500/20 text-gold-300 border border-gold-500/30">
                                       {task.type || 'TASK'}
+                                    </span>
+                                    <span className={`px-2 py-0.5 rounded border text-[10px] font-mono uppercase font-bold inline-flex items-center gap-1 ${priorityMeta.badgeClass}`}>
+                                      <span className={`w-1.5 h-1.5 rounded-full ${priorityMeta.dotClass}`} />
+                                      {priorityMeta.label}
                                     </span>
                                     {isCompleted ? (
                                       <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center gap-1">
@@ -795,12 +909,26 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
                                     )}
                                   </div>
 
-                                  <span className="font-serif font-black text-sm text-gold-400">
+                                  <span className="font-serif font-black text-sm text-gold-400 shrink-0">
                                     +{task.pointsAwarded || task.template?.pointsValue || 20} XP
                                   </span>
                                 </div>
 
-                                <h4 className="font-serif font-bold text-base text-white">{task.title}</h4>
+                                <div>
+                                  <h4 className="font-serif font-bold text-base text-white">{task.title}</h4>
+                                  <p className={`text-[11px] font-mono mt-1 flex items-center gap-1.5 ${
+                                    isOverdue ? 'text-red-400 font-bold' : 'text-gray-400'
+                                  }`}>
+                                    <Calendar className="w-3 h-3 text-gold-400 shrink-0" />
+                                    <span>
+                                      Fecha límite:{' '}
+                                      {task.dueDate
+                                        ? new Date(task.dueDate).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' })
+                                        : 'Sin fecha límite'}
+                                      {isOverdue ? ' (Vencida)' : ''}
+                                    </span>
+                                  </p>
+                                </div>
 
                                 <div className="p-3.5 rounded-xl bg-dark-900/80 border border-gray-800 text-xs text-gray-300 whitespace-pre-line leading-relaxed max-h-48 overflow-y-auto">
                                   {task.customInstructions || task.template?.instructions || 'Cumple con devoción este mandato de la Casa.'}
@@ -1137,16 +1265,83 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
                 {/* ========================================================================= */}
                 {activeSection === 'chat' && (
                   <div className="space-y-4 animate-fade-in">
-                    <div className="bg-dark-950/60 p-4 rounded-2xl border border-gold-500/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                      <div>
-                        <h3 className="font-serif font-bold text-lg text-white flex items-center gap-2">
-                          <span>Línea Directa con el Trono</span>
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-gold-500/10 text-gold-400 border border-gold-500/30 uppercase tracking-widest">
-                            Encriptado 1 a 1
-                          </span>
-                        </h3>
-                        <p className="text-xs text-gray-400">Canal exclusivo con la Princesa. Consulta dudas sobre tus mandatos, envía reportes solemnes o atiende sus órdenes directas.</p>
+                    <div className="bg-dark-950/60 p-4 rounded-2xl border border-gold-500/20 space-y-3">
+                      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                        <div>
+                          <h3 className="font-serif font-bold text-lg text-white flex flex-wrap items-center gap-2">
+                            <span>Línea Directa con el Trono</span>
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-gold-500/10 text-gold-400 border border-gold-500/30 uppercase tracking-widest">
+                              Encriptado 1 a 1
+                            </span>
+                          </h3>
+                          <p className="text-xs text-gray-400">Canal exclusivo con la Princesa. Consulta dudas sobre tus mandatos, envía reportes solemnes o atiende sus órdenes directas.</p>
+                        </div>
+
+                        <div className="flex items-center gap-2 flex-wrap shrink-0">
+                          <button
+                            type="button"
+                            onClick={handleTogglePush}
+                            disabled={pushBusy || (!pushSupported && !iosNeedsInstall)}
+                            className={`py-2 px-3 rounded-xl border text-xs font-mono font-bold flex items-center gap-1.5 transition-all disabled:opacity-50 ${
+                              pushSubscribed
+                                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                                : 'bg-gold-500/15 border-gold-500/40 text-gold-300 hover:bg-gold-500/25'
+                            }`}
+                          >
+                            {pushSubscribed ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+                            <span>
+                              {pushBusy
+                                ? 'Configurando...'
+                                : pushSubscribed
+                                ? '🔔 Notificaciones activas'
+                                : '🔔 Activar notificaciones'}
+                            </span>
+                          </button>
+
+                          {pushSubscribed && (
+                            <button
+                              type="button"
+                              onClick={handleTestPush}
+                              disabled={pushTesting}
+                              className="py-2 px-3 rounded-xl border border-gold-500/40 bg-dark-900 hover:bg-gold-500/15 text-gold-300 text-xs font-mono font-bold flex items-center gap-1.5 transition-all disabled:opacity-50"
+                            >
+                              <Send className="w-3.5 h-3.5" />
+                              <span>{pushTesting ? 'Enviando...' : 'Probar'}</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
+
+                      {iosNeedsInstall && (
+                        <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] font-mono text-amber-200 flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                          <span>
+                            En iPhone/iPad: toca el botón <strong>Compartir</strong> y elige <strong>“Añadir a pantalla de inicio”</strong>; después abre la app desde tu pantalla de inicio para activar las notificaciones.
+                          </span>
+                        </div>
+                      )}
+
+                      {!iosNeedsInstall && notifPermission === 'denied' && (
+                        <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-[11px] font-mono text-red-300 flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                          <span>
+                            Has bloqueado las notificaciones en el navegador. Habilítalas en los ajustes del sitio para recibir avisos instantáneos.
+                          </span>
+                        </div>
+                      )}
+
+                      {pushStatus.text && (
+                        <div className={`p-2.5 rounded-xl border text-[11px] font-mono flex items-start gap-2 ${
+                          pushStatus.type === 'error'
+                            ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                            : pushStatus.type === 'success'
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                            : 'bg-gold-500/10 border-gold-500/30 text-gold-200'
+                        }`}>
+                          <CheckCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                          <span>{pushStatus.text}</span>
+                        </div>
+                      )}
                     </div>
 
                     <KingdomChatBox
@@ -1154,7 +1349,7 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
                       token={localStorage.getItem('yakuza_member_token')}
                       userRole="MEMBER"
                       memberInfo={member}
-                      heightClass="h-[600px] md:h-[680px]"
+                      heightClass="h-[68dvh] min-h-[420px] md:h-[680px]"
                       showQuickReplies={true}
                     />
                   </div>
@@ -1192,6 +1387,48 @@ export function MemberProfilePage({ currentMember, onAuthSuccess, onLogout }) {
                         </span>
                       </div>
                     </div>
+
+                    {Array.isArray(member.subscriptions) && member.subscriptions.length > 0 && (
+                      <div className="p-4 sm:p-5 rounded-2xl bg-dark-950/80 border border-gold-500/25 space-y-3">
+                        <h4 className="font-serif font-bold text-base text-gold-300 flex items-center gap-2">
+                          <Crown className="w-4 h-4 text-gold-400" />
+                          <span>Suscripciones Activas / Historial</span>
+                        </h4>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {member.subscriptions.map((sub) => {
+                            const isActiveSub = sub.status === 'ACTIVE' || sub.status === 'ACTIVA';
+                            return (
+                              <div key={sub.id} className="p-3.5 rounded-xl bg-dark-900/90 border border-gray-800 flex items-start justify-between gap-3">
+                                <div className="space-y-1 min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold uppercase border ${
+                                      isActiveSub
+                                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                        : 'bg-gray-500/20 text-gray-300 border-gray-500/30'
+                                    }`}>
+                                      {sub.status || '—'}
+                                    </span>
+                                    {sub.activationMethod && (
+                                      <span className="text-[10px] font-mono text-gray-400">{sub.activationMethod}</span>
+                                    )}
+                                  </div>
+                                  <p className="text-xs font-semibold text-white truncate">
+                                    {sub.grantReason || (sub.group?.name ? `Acceso ${sub.group.name}` : 'Suscripción Reino')}
+                                  </p>
+                                  <p className="text-[10px] font-mono text-gray-400">
+                                    {sub.startDate ? `Inicio: ${new Date(sub.startDate).toLocaleDateString('es-ES')}` : ''}
+                                    {sub.endDate ? ` · Fin: ${new Date(sub.endDate).toLocaleDateString('es-ES')}` : ''}
+                                  </p>
+                                </div>
+                                <span className="font-mono font-bold text-sm text-gold-300 shrink-0">
+                                  {Number(sub.amount || sub.price || 0).toFixed(2)}€
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
                     {(member.tributes || []).length === 0 ? (
                       <div className="p-10 text-center rounded-2xl bg-dark-950/60 border border-gray-800 text-gray-400 font-mono text-xs">

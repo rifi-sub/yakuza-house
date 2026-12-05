@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { BookOpen, Plus, Edit, Trash2, RefreshCw, Award, Clock, Tag, X, Check, Save } from 'lucide-react';
 import { API_BASE } from '../../config';
+import { PRIORITY_OPTIONS, normalizePriority, getPriorityMeta } from '../../utils/priorityUtils';
 
 export function KingdomActivitiesView({ token }) {
   const [activities, setActivities] = useState([]);
@@ -12,6 +13,7 @@ export function KingdomActivitiesView({ token }) {
   const defaultForm = {
     title: '',
     type: 'TASK',
+    priority: 'NORMAL',
     instructions: '',
     pointsValue: 15,
     defaultDurationDays: 3,
@@ -60,6 +62,7 @@ export function KingdomActivitiesView({ token }) {
     setForm({
       title: act.title || '',
       type: act.type || 'TASK',
+      priority: normalizePriority(act.priority),
       instructions: act.instructions || '',
       pointsValue: act.pointsValue !== undefined ? act.pointsValue : 15,
       defaultDurationDays: act.defaultDurationDays !== undefined ? act.defaultDurationDays : 3,
@@ -92,6 +95,7 @@ export function KingdomActivitiesView({ token }) {
         },
         body: JSON.stringify({
           ...form,
+          priority: normalizePriority(form.priority),
           tags: tagsArray
         })
       });
@@ -195,14 +199,22 @@ export function KingdomActivitiesView({ token }) {
               tags = [];
             }
 
+            const priorityMeta = getPriorityMeta(act.priority);
+
             return (
               <div key={act.id} className="glass-panel p-5 rounded-xl border border-gray-800 space-y-3 flex flex-col justify-between hover:border-gold-500/40 transition-all">
                 <div>
-                  <div className="flex justify-between items-start mb-1.5">
-                    <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-dark-950 border border-gray-800 text-gold-400">
-                      {act.type}
-                    </span>
-                    <span className="font-mono text-xs font-bold text-emerald-400">
+                  <div className="flex justify-between items-start gap-2 mb-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded bg-dark-950 border border-gray-800 text-gold-400">
+                        {act.type}
+                      </span>
+                      <span className={`text-[10px] font-mono font-bold uppercase px-2 py-0.5 rounded border inline-flex items-center gap-1 ${priorityMeta.badgeClass}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${priorityMeta.dotClass}`} />
+                        {priorityMeta.label}
+                      </span>
+                    </div>
+                    <span className="font-mono text-xs font-bold text-emerald-400 shrink-0">
                       +{act.pointsValue || 0} pts
                     </span>
                   </div>
@@ -264,8 +276,8 @@ export function KingdomActivitiesView({ token }) {
 
       {/* Modal Crear / Editar Plantilla */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className="glass-modal rounded-2xl p-6 max-w-lg w-full border border-gold-500/40 text-gray-100 space-y-4 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
+          <div className="glass-modal rounded-2xl p-5 sm:p-6 max-w-lg w-full border border-gold-500/40 text-gray-100 space-y-4 max-h-[92dvh] overflow-y-auto my-auto">
             <div className="flex justify-between items-center pb-2 border-b border-gray-800">
               <h4 className="font-brand font-bold text-base text-gold-300 flex items-center gap-2">
                 <BookOpen className="w-4 h-4 text-gold-400" />
@@ -289,7 +301,7 @@ export function KingdomActivitiesView({ token }) {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-gray-300 mb-1">Tipo de Actividad</label>
                   <select
@@ -302,7 +314,21 @@ export function KingdomActivitiesView({ token }) {
                     <option value="RITUAL">Ritual (RITUAL)</option>
                     <option value="PRIVILEGE">Privilegio (PRIVILEGE)</option>
                     <option value="PUNISHMENT">Castigo (PUNISHMENT)</option>
+                    <option value="REWARD">Recompensa (REWARD)</option>
                     <option value="GOAL">Objetivo (GOAL)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-gray-300 mb-1">Prioridad por defecto</label>
+                  <select
+                    value={form.priority}
+                    onChange={e => setForm({ ...form, priority: e.target.value })}
+                    className="w-full bg-dark-950 border border-gray-700 rounded px-3 py-2 text-white"
+                  >
+                    {PRIORITY_OPTIONS.map(opt => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
                   </select>
                 </div>
 
@@ -328,7 +354,7 @@ export function KingdomActivitiesView({ token }) {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-gray-300 mb-1">Días límite por defecto</label>
                   <input

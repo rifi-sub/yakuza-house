@@ -87,8 +87,8 @@ export default function RafflePurchaseModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-dark-950/85 backdrop-blur-md overflow-y-auto">
-      <div className="relative w-full max-w-lg bg-dark-900 border border-gold-500/40 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 my-8 text-ivory-100">
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-dark-950/85 backdrop-blur-md overflow-y-auto">
+      <div className="relative w-full max-w-lg bg-dark-900 border border-gold-500/40 rounded-3xl p-5 sm:p-8 shadow-2xl space-y-6 my-auto max-h-[92dvh] overflow-y-auto text-ivory-100">
         
         {/* Close Button */}
         <button

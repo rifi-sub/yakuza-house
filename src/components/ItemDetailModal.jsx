@@ -1,9 +1,21 @@
-import React, { useState } from 'react';
-import { X, ShoppingCart, ShieldAlert, Lock, Clock, Star, Play, Video, ShoppingBag } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { X, ShoppingCart, ShieldAlert, Lock, Clock, Star, Play, ShoppingBag, Sparkles, Crown, Video, Headphones, CreditCard } from 'lucide-react';
 import { resolveMediaUrl } from '../config';
 
-export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart }) {
+function parseConfig(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try { return JSON.parse(raw); } catch { return {}; }
+}
+
+export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart, onPlayRoulette }) {
   if (!item) return null;
+
+  const productType = (item.productType || 'PHYSICAL').toUpperCase();
+  const cfg = useMemo(() => parseConfig(item.purchaseConfig), [item.purchaseConfig]);
+  const requiresShipping = productType === 'PHYSICAL'
+    ? cfg.requiresShipping !== false
+    : (productType === 'SUBSCRIPTION' && Boolean(cfg.requiresShipping));
 
   // Recopilar elementos multimedia (fotos y vídeos)
   let mediaEntries = [];
@@ -43,14 +55,118 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart }
   const reviews = item.reviews || [];
   const activeReviews = reviews.filter(r => r.active !== false);
 
+  // Badges adaptados al tipo de producto y envío
+  const badgeInfo = useMemo(() => {
+    if (productType === 'ROULETTE') {
+      return {
+        icon1: Sparkles,
+        text1: 'Ruleta FinDreamland interactiva en directo',
+        icon2: Clock,
+        text2: 'Tiradas acumulables o pago directo del resultado'
+      };
+    }
+    if (productType === 'CUSTOM_VIDEO' || productType === 'CUSTOM_AUDIO') {
+      return {
+        icon1: productType === 'CUSTOM_VIDEO' ? Video : Headphones,
+        text1: 'Contenido digital personalizado bajo pedido',
+        icon2: Clock,
+        text2: 'Entrega privada por Telegram o Email tras confirmar pago'
+      };
+    }
+    if (productType === 'LIBRARY_VIDEO' || productType === 'LIBRARY_AUDIO') {
+      return {
+        icon1: Sparkles,
+        text1: 'Contenido grabado · Entrega digital sin esperas',
+        icon2: Clock,
+        text2: 'Acceso directo inmediato tras confirmar el pago'
+      };
+    }
+    if (productType === 'SUBSCRIPTION' && !requiresShipping) {
+      return {
+        icon1: Crown,
+        text1: `Suscripción VIP (${cfg.platform || 'Digital'}) · Sin envío físico`,
+        icon2: Clock,
+        text2: 'Activación directa en cuanto se verifique el pago'
+      };
+    }
+    if (productType === 'BILL') {
+      return {
+        icon1: CreditCard,
+        text1: 'Financiación directa flexible (sin envío físico)',
+        icon2: Clock,
+        text2: 'Registro inmediato del plazo elegido'
+      };
+    }
+    if (productType === 'AUDIENCE' || productType === 'TRIBUTE') {
+      return {
+        icon1: Crown,
+        text1: 'Dinámica / tributo privado directo con la Princesa',
+        icon2: Clock,
+        text2: 'Gestión directa sin envíos físicos'
+      };
+    }
+    if (!requiresShipping) {
+      return {
+        icon1: Sparkles,
+        text1: 'Dinámica / consumición directa (sin envío físico)',
+        icon2: Clock,
+        text2: 'Confirmación inmediata tras completar el pago'
+      };
+    }
+    return {
+      icon1: Lock,
+      text1: 'Envío discreto y sellado al vacío opcional',
+      icon2: Clock,
+      text2: 'Preparación estimada: 24 - 48h'
+    };
+  }, [productType, requiresShipping, cfg.platform]);
+
+  const Icon1 = badgeInfo.icon1;
+  const Icon2 = badgeInfo.icon2;
+
+  // Chips de vista previa de opciones configuradas
+  const optionChips = useMemo(() => {
+    const chips = [];
+    if (productType === 'PHYSICAL' && Array.isArray(cfg.variants)) {
+      cfg.variants.filter(v => v.available !== false).forEach(v => {
+        chips.push(`${v.label} · ${Number(v.price).toFixed(0)}€`);
+      });
+    } else if (productType === 'CUSTOM_VIDEO' || productType === 'CUSTOM_AUDIO') {
+      const ppm = Number(cfg.pricePerMinute ?? item.basePrice ?? 15);
+      const minM = Math.max(1, Number(cfg.minMinutes || 1));
+      chips.push(`${ppm}€/min`);
+      chips.push(`Mínimo ${minM} min`);
+    } else if (productType === 'SUBSCRIPTION' || productType === 'BILL') {
+      const months = Array.isArray(cfg.allowedMonths) && cfg.allowedMonths.length > 0
+        ? cfg.allowedMonths.map(Number)
+        : (productType === 'BILL' ? [1, 3, 6, 12] : [1]);
+      const baseM = Number((productType === 'BILL' ? cfg.monthlyAmount : cfg.monthlyPrice) ?? item.basePrice ?? 0);
+      months.forEach(m => {
+        const override = cfg.monthPrices?.[String(m)];
+        const val = override > 0 ? Number(override) : baseM * m;
+        chips.push(`${m} ${m === 1 ? 'mes' : 'meses'} · ${Number(val).toFixed(0)}€`);
+      });
+    } else if (productType === 'ROULETTE') {
+      const sp = Number(cfg.spinPrice ?? item.basePrice ?? 5);
+      chips.push(`${sp}€ / tirada`);
+      if (Array.isArray(cfg.segments) && cfg.segments.length > 0) {
+        chips.push(`${cfg.segments.length} casillas`);
+      }
+      if (Array.isArray(cfg.spinPacks)) {
+        cfg.spinPacks.forEach(p => chips.push(`${p.label}: ${p.price}€`));
+      }
+    }
+    return chips;
+  }, [productType, cfg, item.basePrice]);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto bg-black/85 backdrop-blur-md">
-      <div className="relative w-full max-w-4xl glass-modal rounded-2xl overflow-hidden text-gray-100 shadow-2xl my-8">
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2 sm:p-6 overflow-y-auto bg-black/85 backdrop-blur-md">
+      <div className="relative w-full max-w-4xl glass-modal rounded-2xl overflow-hidden text-gray-100 shadow-2xl my-auto max-h-[92dvh] overflow-y-auto">
         
         {/* Close Button */}
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 z-10 p-2 rounded-full bg-dark-900/80 border border-gray-800 text-gray-400 hover:text-white hover:border-gray-700 transition-colors"
+          className="absolute top-3 right-3 sm:top-4 sm:right-4 z-20 p-2 rounded-full bg-dark-900/90 border border-gray-700 text-gray-400 hover:text-white transition-colors"
         >
           <X className="w-5 h-5" />
         </button>
@@ -58,8 +174,8 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart }
         <div className="grid grid-cols-1 md:grid-cols-2 gap-0">
           
           {/* Left Column: Multimedia Gallery */}
-          <div className="p-6 bg-dark-900/60 border-b md:border-b-0 md:border-r border-gray-800/80 flex flex-col">
-            <div className="relative rounded-xl overflow-hidden bg-dark-800 border border-gray-800 mb-4 flex items-center justify-center min-h-[220px] max-h-[420px]">
+          <div className="p-5 sm:p-6 bg-dark-900/60 border-b md:border-b-0 md:border-r border-gray-800/80 flex flex-col">
+            <div className="relative rounded-xl overflow-hidden bg-dark-800 border border-gray-800 mb-4 flex items-center justify-center min-h-[200px] max-h-[380px]">
               {currentMedia.type === 'VIDEO' ? (
                 <video
                   src={currentMedia.url}
@@ -73,7 +189,7 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart }
                 <img
                   src={currentMedia.url}
                   alt={currentMedia.altText || item.name}
-                  className="w-full h-auto max-h-[420px] object-contain"
+                  className="w-full h-auto max-h-[380px] object-contain"
                 />
               )}
               <div className="absolute top-3 left-3 bg-crimson-600/90 text-white font-mono text-xs font-bold px-3 py-1 rounded shadow">
@@ -83,7 +199,7 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart }
 
             {/* Thumbnail Carousel */}
             {mediaEntries.length > 1 && (
-              <div className="flex gap-2 overflow-x-auto pb-2">
+              <div className="flex gap-2 overflow-x-auto pb-2 no-scrollbar">
                 {mediaEntries.map((media, idx) => (
                   <button
                     key={idx}
@@ -109,36 +225,40 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart }
 
             <div className="mt-auto pt-4 border-t border-gray-800 text-xs text-gray-400 space-y-2 font-mono">
               <div className="flex items-center gap-2">
-                <Lock className="w-4 h-4 text-gold-400" />
-                <span>Envío discreto y sellado al vacío opcional</span>
+                <Icon1 className="w-4 h-4 text-gold-400 shrink-0" />
+                <span>{badgeInfo.text1}</span>
               </div>
               <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-crimson-400" />
-                <span>Preparación estimada: 24 - 48h</span>
+                <Icon2 className="w-4 h-4 text-crimson-400 shrink-0" />
+                <span>{badgeInfo.text2}</span>
               </div>
             </div>
           </div>
 
           {/* Right Column: Details & Reviews */}
-          <div className="p-6 md:p-8 flex flex-col justify-between max-h-[85vh] overflow-y-auto">
+          <div className="p-5 sm:p-8 flex flex-col justify-between md:max-h-[88dvh] md:overflow-y-auto">
             <div>
-              <div className="flex items-start justify-between gap-4 mb-3">
+              <div className="flex items-start justify-between gap-4 mb-3 pr-8 md:pr-0">
                 <div>
                   {item.category && (
                     <span className="text-xs font-mono text-gold-400 uppercase tracking-widest block mb-1">
                       {item.category.name}
                     </span>
                   )}
-                  <h2 className="font-sans font-extrabold text-2xl text-white">{item.name}</h2>
+                  <h2 className="font-sans font-extrabold text-xl sm:text-2xl text-white">{item.name}</h2>
                 </div>
-                <div className="text-right">
-                  <span className="text-xs text-gray-400 font-mono block">Precio base</span>
+                <div className="text-right shrink-0">
+                  <span className="text-xs text-gray-400 font-mono block">
+                    {productType === 'ROULETTE' ? 'Tirada desde' :
+                     (productType === 'CUSTOM_VIDEO' || productType === 'CUSTOM_AUDIO') ? 'Tarifa/min' :
+                     'Precio base'}
+                  </span>
                   <span className="font-sans font-black text-2xl text-gold-400">{item.basePrice}€</span>
                 </div>
               </div>
 
               {/* Status & Rating Header */}
-              <div className="flex flex-wrap items-center gap-3 mb-4">
+              <div className="flex flex-wrap items-center gap-2 mb-4">
                 {isAvailable ? (
                   <span className="inline-flex items-center gap-1.5 bg-emerald-500/10 text-emerald-400 text-xs font-mono px-3 py-1 rounded-full border border-emerald-500/30">
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
@@ -159,6 +279,25 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart }
                 )}
               </div>
 
+              {/* Preview Chips de opciones configuradas */}
+              {optionChips.length > 0 && (
+                <div className="mb-5">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-gold-400 block mb-2">
+                    Opciones disponibles
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {optionChips.map((ch, idx) => (
+                      <span
+                        key={idx}
+                        className="px-2.5 py-1 rounded-lg bg-dark-950 border border-gold-500/30 text-[11px] font-mono text-gold-200"
+                      >
+                        {ch}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Description */}
               <div className="mb-6">
                 <h4 className="text-xs font-mono uppercase tracking-wider text-gray-400 mb-2">Descripción General</h4>
@@ -176,9 +315,13 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart }
                 <div className="bg-dark-900/80 p-4 rounded-xl border border-gold-500/20 text-xs text-gray-300 leading-relaxed max-h-40 overflow-y-auto prose prose-invert prose-sm">
                   {item.conditionsHtml ? (
                     <div dangerouslySetInnerHTML={{ __html: item.conditionsHtml }} />
+                  ) : requiresShipping ? (
+                    <p>
+                      Este artículo se prepara siguiendo estándares estrictos de discreción y personalización. Todos los envíos se empaquetan en caja o sobre neutro sin distintivos exteriores.
+                    </p>
                   ) : (
                     <p>
-                      Este artículo se prepara siguiendo estándares estrictos de discreción y personalización. Todos los envíos se empaquetan en caja o sobre neutro sin distintivos exteriores. La gestión se puede realizar directamente o mediante Vinted según tu preferencia en el checkout.
+                      Este servicio/contenido se gestiona de forma directa y confidencial tras confirmar el pago, sin requerir envíos físicos ni intermediarios.
                     </p>
                   )}
                 </div>
@@ -213,7 +356,6 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart }
 
                         <p className="text-xs text-gray-300 leading-relaxed font-light">{rev.text}</p>
 
-                        {/* Customer Photos & Videos */}
                         {rev.media && rev.media.length > 0 && (
                           <div className="flex gap-2 overflow-x-auto pt-1">
                             {rev.media.map(m => (
@@ -248,15 +390,28 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart }
             </div>
 
             {/* Bottom Actions */}
-            <div className="pt-4 border-t border-gray-800 flex gap-2">
+            <div className="pt-4 border-t border-gray-800 flex flex-wrap gap-2">
               <button
                 onClick={onClose}
                 className="py-3 px-4 rounded-xl border border-gray-800 text-xs font-sans font-semibold uppercase tracking-wider hover:bg-white/5 transition-colors"
               >
                 Volver
               </button>
-              
-              {onAddToCart && (
+
+              {productType === 'ROULETTE' && onPlayRoulette && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onPlayRoulette(item);
+                  }}
+                  className="py-3 px-4 rounded-xl bg-gradient-to-r from-bordeaux-700 to-gold-600 hover:from-bordeaux-600 hover:to-gold-500 text-white font-sans font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-lg border border-gold-400/50"
+                >
+                  🎡 Jugar Ruleta en Vivo
+                </button>
+              )}
+
+              {onAddToCart && productType !== 'ROULETTE' && (
                 <button
                   onClick={() => {
                     if (!acceptedConditions) {

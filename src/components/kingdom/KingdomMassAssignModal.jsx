@@ -2,12 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { X, Award, CheckSquare, Square, Calendar, Filter } from 'lucide-react';
 import { API_BASE } from '../../config';
 import { TaskMediaUploader } from './TaskMediaGallery';
+import { PRIORITY_OPTIONS, normalizePriority, getPriorityMeta } from '../../utils/priorityUtils';
 
 export function KingdomMassAssignModal({ token, members = [], allGroups = [], onClose, onSuccess }) {
   const [library, setLibrary] = useState([]);
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
   const [dueDays, setDueDays] = useState(3);
+  const [priority, setPriority] = useState('NORMAL');
   const [startDate, setStartDate] = useState('');
   const [customInstructions, setCustomInstructions] = useState('');
   const [adminMedia, setAdminMedia] = useState([]);
@@ -89,6 +91,7 @@ export function KingdomMassAssignModal({ token, members = [], allGroups = [], on
           type: template.type,
           customInstructions: customInstructions.trim() || template.instructions,
           dueDays,
+          priority: normalizePriority(priority),
           ...(scheduledStart && { startDate: scheduledStart.toISOString() }),
           pointsAwarded: template.pointsValue,
           adminMedia
@@ -108,8 +111,8 @@ export function KingdomMassAssignModal({ token, members = [], allGroups = [], on
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md overflow-y-auto">
-      <div className="glass-modal rounded-2xl w-full max-w-2xl text-gray-100 p-6 border border-gold-500/40 space-y-5">
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md overflow-y-auto">
+      <div className="glass-modal rounded-2xl w-full max-w-2xl text-gray-100 p-5 sm:p-6 border border-gold-500/40 space-y-5 max-h-[92dvh] overflow-y-auto my-auto">
         <div className="flex justify-between items-center pb-3 border-b border-gray-800">
           <div>
             <h3 className="font-brand font-bold text-lg text-white flex items-center gap-2">
@@ -137,6 +140,8 @@ export function KingdomMassAssignModal({ token, members = [], allGroups = [], on
                 setSelectedTemplateId(e.target.value);
                 const t = library.find(item => item.id === e.target.value);
                 if (t?.defaultDurationDays) setDueDays(t.defaultDurationDays);
+                if (t?.priority) setPriority(normalizePriority(t.priority));
+                else setPriority('NORMAL');
               }}
               className="w-full bg-dark-950 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white"
               required
@@ -144,13 +149,13 @@ export function KingdomMassAssignModal({ token, members = [], allGroups = [], on
               <option value="">-- Elige una actividad --</option>
               {library.map(item => (
                 <option key={item.id} value={item.id}>
-                  [{item.type}] {item.title} (+{item.pointsValue} pts)
+                  [{item.type}] {item.title} (+{item.pointsValue} pts · {getPriorityMeta(item.priority).label})
                 </option>
               ))}
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-mono text-gray-400 mb-1">Plazo de Entrega (Días)</label>
               <input
@@ -160,6 +165,18 @@ export function KingdomMassAssignModal({ token, members = [], allGroups = [], on
                 onChange={e => setDueDays(e.target.value)}
                 className="w-full bg-dark-950 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white font-mono"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-mono text-gray-400 mb-1">Prioridad</label>
+              <select
+                value={priority}
+                onChange={e => setPriority(e.target.value)}
+                className="w-full bg-dark-950 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white font-mono"
+              >
+                {PRIORITY_OPTIONS.map(opt => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-xs font-mono text-gray-400 mb-1">Instrucciones Especiales Comunes</label>
@@ -222,7 +239,7 @@ export function KingdomMassAssignModal({ token, members = [], allGroups = [], on
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <select
                 value={filterGroup}
                 onChange={e => setFilterGroup(e.target.value)}

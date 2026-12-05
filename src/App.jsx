@@ -14,6 +14,8 @@ import HowToOrderPage from './components/HowToOrderPage';
 import GiveawayPage from './components/GiveawayPage';
 import { MemberProfilePage } from './components/kingdom/MemberProfilePage';
 import { CrowdfundingSection } from './components/CrowdfundingSection';
+import { FindreamlandSection } from './components/FindreamlandSection';
+import FindreamlandRouletteModal from './components/FindreamlandRouletteModal';
 import { Sparkles, Crown, Lock, ShoppingBag, HelpCircle, Search, ArrowRight, Castle, Gift } from 'lucide-react';
 import { API_BASE } from './config';
 
@@ -49,7 +51,7 @@ export default function App() {
   // Kingdom Member State
   const [currentMember, setCurrentMember] = useState(null);
 
-  useEffect(() => {
+  const refreshCurrentMember = () => {
     const token = localStorage.getItem('yakuza_member_token');
     if (token) {
       fetch(`${API_BASE}/api/kingdom/me`, {
@@ -64,6 +66,10 @@ export default function App() {
           setCurrentMember(null);
         });
     }
+  };
+
+  useEffect(() => {
+    refreshCurrentMember();
   }, []);
 
   // Cart state
@@ -73,6 +79,8 @@ export default function App() {
   // Selected item modals
   const [selectedDetailItem, setSelectedDetailItem] = useState(null);
   const [selectedCheckoutItem, setSelectedCheckoutItem] = useState(null);
+  const [checkoutSpinResult, setCheckoutSpinResult] = useState(null);
+  const [activeRouletteItem, setActiveRouletteItem] = useState(null);
   
   // Legal modal
   const [legalModalType, setLegalModalType] = useState(null);
@@ -120,6 +128,7 @@ export default function App() {
       fetch(`${API_BASE}/api/store/orders/${encodeURIComponent(orderSuccess)}/verify-stripe`, { method: 'POST' })
         .catch(() => {})
         .finally(() => {
+          refreshCurrentMember();
           navigate(`/pedido/${orderSuccess}`, { replace: true });
         });
     } else if (crowdfundingSuccess) {
@@ -132,17 +141,11 @@ export default function App() {
         })
         .catch(() => {})
         .finally(() => {
+          refreshCurrentMember();
           navigate('/tienda', { replace: true });
         });
     }
   }, [location.search]);
-
-  // Si estamos en /findreamland preseleccionar categoría findreamland
-  useEffect(() => {
-    if (location.pathname === '/findreamland') {
-      setSelectedCategory('findreamland');
-    }
-  }, [location.pathname]);
 
   const handleAddToCart = (item) => {
     setCartItems(prev => {
@@ -165,11 +168,21 @@ export default function App() {
 
   const handleBuyNow = (item) => {
     setSelectedDetailItem(null);
+    setCheckoutSpinResult(item?._spinResult || null);
+    setSelectedCheckoutItem(item);
+  };
+
+  const handleCheckoutFromRoulette = (item, spinResult) => {
+    setActiveRouletteItem(null);
+    setSelectedDetailItem(null);
+    setCheckoutSpinResult(spinResult || null);
     setSelectedCheckoutItem(item);
   };
 
   const handleOrderComplete = (orderNumber) => {
     setSelectedCheckoutItem(null);
+    setCheckoutSpinResult(null);
+    refreshCurrentMember();
     navigate(`/pedido/${orderNumber}`);
     window.scrollTo(0, 0);
   };
@@ -402,6 +415,7 @@ export default function App() {
                           onBuyNow={handleBuyNow}
                           onViewDetails={setSelectedDetailItem}
                           onAddToCart={handleAddToCart}
+                          onPlayRoulette={setActiveRouletteItem}
                         />
                       ))}
                     </div>
@@ -444,7 +458,7 @@ export default function App() {
 
               {/* Categorías */}
               {categories.length > 0 && (
-                <div className="flex items-center gap-2 overflow-x-auto pb-4 border-b border-gold-500/20">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-4 border-b border-gold-500/20">
                   <button
                     onClick={() => setSelectedCategory('')}
                     className={`py-2 px-5 rounded-full font-sans text-xs uppercase tracking-widest whitespace-nowrap transition-all ${
@@ -487,8 +501,24 @@ export default function App() {
                 <CrowdfundingSection currentMember={currentMember} />
               )}
 
+              {/* Sección FinDreamland dedicada dentro de Tienda */}
+              {selectedCategory === 'findreamland' && (
+                <FindreamlandSection
+                  embedded={true}
+                  items={items}
+                  currentMember={currentMember}
+                  onViewDetails={setSelectedDetailItem}
+                  onBuyNow={handleBuyNow}
+                  onAddToCart={handleAddToCart}
+                  onCheckoutSpin={handleCheckoutFromRoulette}
+                  activeRouletteItem={activeRouletteItem}
+                  onOpenRouletteModal={setActiveRouletteItem}
+                  onCloseRouletteModal={() => setActiveRouletteItem(null)}
+                />
+              )}
+
               {/* Grid Artículos */}
-              {selectedCategory !== '__crowdfunding__' && (
+              {selectedCategory !== '__crowdfunding__' && selectedCategory !== 'findreamland' && (
               <div>
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4 mb-8 border-b border-gold-500/20 pb-4">
                   <div>
@@ -515,6 +545,7 @@ export default function App() {
                         onBuyNow={handleBuyNow}
                         onViewDetails={setSelectedDetailItem}
                         onAddToCart={handleAddToCart}
+                        onPlayRoulette={setActiveRouletteItem}
                       />
                     ))}
                   </div>
@@ -525,7 +556,19 @@ export default function App() {
           } />
 
           {/* 3. FINDREAMLAND */}
-          <Route path="/findreamland" element={<Navigate to="/tienda" replace />} />
+          <Route path="/findreamland" element={
+            <FindreamlandSection
+              items={items}
+              currentMember={currentMember}
+              onViewDetails={setSelectedDetailItem}
+              onBuyNow={handleBuyNow}
+              onAddToCart={handleAddToCart}
+              onCheckoutSpin={handleCheckoutFromRoulette}
+              activeRouletteItem={activeRouletteItem}
+              onOpenRouletteModal={setActiveRouletteItem}
+              onCloseRouletteModal={() => setActiveRouletteItem(null)}
+            />
+          } />
 
           {/* 4. YAKUZA PRINCESS */}
           <Route path="/princess" element={
@@ -609,6 +652,17 @@ export default function App() {
           onClose={() => setSelectedDetailItem(null)}
           onBuyNow={handleBuyNow}
           onAddToCart={handleAddToCart}
+          onPlayRoulette={setActiveRouletteItem}
+        />
+      )}
+
+      {/* Ruleta FinDreamland Modal (cuando se abre desde Tienda, Home o ItemDetailModal fuera de FindreamlandSection) */}
+      {activeRouletteItem && location.pathname !== '/findreamland' && selectedCategory !== 'findreamland' && (
+        <FindreamlandRouletteModal
+          item={activeRouletteItem}
+          currentMember={currentMember}
+          onClose={() => setActiveRouletteItem(null)}
+          onCheckoutSpin={handleCheckoutFromRoulette}
         />
       )}
 
@@ -616,15 +670,20 @@ export default function App() {
       {selectedCheckoutItem && (
         <CheckoutModal
           item={selectedCheckoutItem}
-          onClose={() => setSelectedCheckoutItem(null)}
+          currentMember={currentMember}
+          spinResult={checkoutSpinResult}
+          onClose={() => {
+            setSelectedCheckoutItem(null);
+            setCheckoutSpinResult(null);
+          }}
           onOrderComplete={handleOrderComplete}
         />
       )}
 
       {/* Order Lookup Modal */}
       {showLookupModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className="glass-modal p-6 rounded-2xl max-w-md w-full text-gray-100">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
+          <div className="glass-modal p-6 rounded-2xl max-w-md w-full text-gray-100 my-auto max-h-[92dvh] overflow-y-auto">
             <h3 className="font-sans font-bold text-lg text-white mb-2">Consultar Estado de Pedido</h3>
             <p className="text-xs text-gray-400 mb-4">Introduce tu número de pedido (ej: YAK-2026-XXXX) para ver la confirmación.</p>
 

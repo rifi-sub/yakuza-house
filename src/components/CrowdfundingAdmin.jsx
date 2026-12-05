@@ -1,16 +1,38 @@
-import React, { useState, useEffect } from 'react';
-import { Gift, Plus, Edit, Trash2, RefreshCw, Eye, EyeOff, Upload, CheckCircle2, X, DollarSign, Clock } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Gift, Plus, Edit, Trash2, RefreshCw, Eye, EyeOff, Upload,
+  X, DollarSign, Search, AlertCircle, UserPlus
+} from 'lucide-react';
 import { API_BASE, resolveMediaUrl } from '../config';
 
 export function CrowdfundingAdmin({ token }) {
   const [subTab, setSubTab] = useState('goals'); // goals | contributions
   const [goals, setGoals] = useState([]);
   const [contributions, setContributions] = useState([]);
+  const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [actionError, setActionError] = useState('');
+  const [contribSearch, setContribSearch] = useState('');
+
+  // Modal Crear / Editar Objetivo
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [uploadingImg, setUploadingImg] = useState(false);
+
+  // Modal Registrar Aportación Externa
+  const [showManualModal, setShowManualModal] = useState(false);
+  const [savingManual, setSavingManual] = useState(false);
+  const [manualError, setManualError] = useState('');
+  const [manualForm, setManualForm] = useState({
+    goalId: '',
+    memberId: '',
+    alias: '',
+    email: '',
+    amount: '',
+    paymentMethod: 'BIZUM',
+    note: ''
+  });
 
   const defaultForm = {
     title: '',
@@ -28,17 +50,25 @@ export function CrowdfundingAdmin({ token }) {
 
   const fetchAll = async () => {
     setLoading(true);
+    setActionError('');
     try {
-      const [gRes, cRes] = await Promise.all([
+      const [gRes, cRes, mRes] = await Promise.all([
         fetch(`${API_BASE}/api/store/admin/crowdfunding/goals`, { headers: { Authorization: `Bearer ${token}` } }),
-        fetch(`${API_BASE}/api/store/admin/crowdfunding/contributions`, { headers: { Authorization: `Bearer ${token}` } })
+        fetch(`${API_BASE}/api/store/admin/crowdfunding/contributions`, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API_BASE}/api/kingdom/admin/members`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null)
       ]);
       const gData = await gRes.json();
       const cData = await cRes.json();
       if (Array.isArray(gData)) setGoals(gData);
       if (Array.isArray(cData)) setContributions(cData);
+      if (mRes && mRes.ok) {
+        const mData = await mRes.json();
+        if (Array.isArray(mData)) setMembers(mData);
+        else if (Array.isArray(mData?.members)) setMembers(mData.members);
+      }
     } catch (e) {
       console.error('Error cargando admin crowdfunding:', e);
+      setActionError('Error cargando datos de crowdfunding.');
     } finally {
       setLoading(false);
     }
@@ -47,6 +77,20 @@ export function CrowdfundingAdmin({ token }) {
   useEffect(() => {
     fetchAll();
   }, []);
+
+  const filteredContributions = useMemo(() => {
+    const q = contribSearch.trim().toLowerCase();
+    if (!q) return contributions;
+    return contributions.filter(c =>
+      (c.orderNumber || '').toLowerCase().includes(q) ||
+      (c.alias || '').toLowerCase().includes(q) ||
+      (c.email || '').toLowerCase().includes(q) ||
+      (c.contactHandle || '').toLowerCase().includes(q) ||
+      (c.goal?.title || '').toLowerCase().includes(q) ||
+      (c.paymentMethod || '').toLowerCase().includes(q) ||
+      (c.paymentStatus || '').toLowerCase().includes(q)
+    );
+  }, [contributions, contribSearch]);
 
   const handleUploadImage = async (e) => {
     const file = e.target.files?.[0];
@@ -95,6 +139,78 @@ export function CrowdfundingAdmin({ token }) {
     setShowModal(true);
   };
 
+  const openManualContribution = () => {
+    setManualError('');
+    setManualForm({
+      goalId: goals[0]?.id || '',
+      memberId: '',
+      alias: '',
+      email: '',
+      amount: '',
+      paymentMethod: 'BIZUM',
+      note: ''
+    });
+    setShowManualModal(true);
+  };
+
+  const handleSelectMemberForManual = (memberId) => {
+    const found = members.find(m => m.id === memberId);
+    if (found) {
+      setManualForm(prev => ({
+        ...prev,
+        memberId: found.id,
+        alias: found.alias || prev.alias,
+        email: found.email || prev.email
+      }));
+    } else {
+      setManualForm(prev => ({ ...prev, memberId: '' }));
+    }
+  };
+
+  const handleSaveManualContribution = async (e) => {
+    e.preventDefault();
+    setManualError('');
+    if (!manualForm.goalId) {
+      setManualError('Selecciona un objetivo de crowdfunding.');
+      return;
+    }
+    const amt = parseFloat(manualForm.amount);
+    if (!amt || amt <= 0) {
+      setManualError('Introduce un importe válido mayor a 0€.');
+      return;
+    }
+    if (!manualForm.alias.trim() && !manualForm.memberId) {
+      setManualError('Selecciona un miembro o indica un alias.');
+      return;
+    }
+
+    setSavingManual(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/store/admin/crowdfunding/goals/${manualForm.goalId}/manual-contribution`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          memberId: manualForm.memberId || null,
+          alias: manualForm.alias.trim(),
+          email: manualForm.email.trim() || null,
+          amount: amt,
+          paymentMethod: manualForm.paymentMethod,
+          note: manualForm.note.trim() || null,
+          message: manualForm.note.trim() || null
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Error registrando aportación externa');
+
+      setShowManualModal(false);
+      await fetchAll();
+    } catch (err) {
+      setManualError(err.message || 'Error registrando aportación externa');
+    } finally {
+      setSavingManual(false);
+    }
+  };
+
   const handleSaveGoal = async (e) => {
     e.preventDefault();
     setSaving(true);
@@ -137,30 +253,55 @@ export function CrowdfundingAdmin({ token }) {
   };
 
   const handleToggleGoalActive = async (g) => {
-    await fetch(`${API_BASE}/api/store/admin/crowdfunding/goals/${g.id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ active: !g.active })
-    });
-    fetchAll();
+    try {
+      setActionError('');
+      const res = await fetch(`${API_BASE}/api/store/admin/crowdfunding/goals/${g.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ active: !g.active })
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || 'Error cambiando visibilidad del objetivo');
+      }
+      fetchAll();
+    } catch (err) {
+      setActionError(err.message);
+    }
   };
 
   const handleDeleteGoal = async (id) => {
     if (!confirm('¿Eliminar este objetivo de crowdfunding?')) return;
-    await fetch(`${API_BASE}/api/store/admin/crowdfunding/goals/${id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    fetchAll();
+    try {
+      setActionError('');
+      const res = await fetch(`${API_BASE}/api/store/admin/crowdfunding/goals/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || 'Error eliminando objetivo');
+      }
+      fetchAll();
+    } catch (err) {
+      setActionError(err.message);
+    }
   };
 
   const handleContributionStatus = async (c, paymentStatus) => {
-    const res = await fetch(`${API_BASE}/api/store/admin/crowdfunding/contributions/${c.id}/status`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ paymentStatus })
-    });
-    if (res.ok) fetchAll();
+    try {
+      setActionError('');
+      const res = await fetch(`${API_BASE}/api/store/admin/crowdfunding/contributions/${c.id}/status`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ paymentStatus })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'No se pudo actualizar el estado de la aportación.');
+      fetchAll();
+    } catch (err) {
+      setActionError(err.message || 'Error actualizando el estado de la aportación.');
+    }
   };
 
   return (
@@ -172,10 +313,17 @@ export function CrowdfundingAdmin({ token }) {
             Crowdfunding de Regalos (Estilo Throne Directo)
           </h3>
           <p className="text-xs text-gray-400 mt-0.5">
-            Crea objetivos de regalo, actualiza cantidades recibidas manualmente y confirma aportaciones para sumarlas al progreso y al historial del usuario.
+            Crea objetivos de regalo, registra aportaciones externas de Bizum/PayPal/Efectivo y confirma aportaciones para sumarlas al progreso y al historial del usuario.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={openManualContribution}
+            disabled={goals.length === 0}
+            className="py-2 px-3.5 rounded-lg bg-bordeaux-700 hover:bg-bordeaux-600 border border-gold-400/50 text-gold-200 font-sans font-bold text-xs uppercase flex items-center gap-1.5 shadow-md disabled:opacity-50"
+          >
+            <UserPlus className="w-3.5 h-3.5 text-gold-400" /> Registrar Aportación Externa
+          </button>
           <button
             onClick={openCreate}
             className="py-2 px-4 rounded-lg bg-gold-500 hover:bg-gold-400 text-dark-950 font-sans font-bold text-xs uppercase flex items-center gap-1.5 shadow-md"
@@ -188,23 +336,45 @@ export function CrowdfundingAdmin({ token }) {
         </div>
       </div>
 
-      <div className="flex gap-2 border-b border-gray-800 pb-3">
-        <button
-          onClick={() => setSubTab('goals')}
-          className={`py-2 px-4 rounded-lg text-xs font-mono font-bold ${
-            subTab === 'goals' ? 'bg-gold-500 text-dark-950' : 'bg-dark-900 text-gray-400 border border-gray-800'
-          }`}
-        >
-          Objetivos ({goals.length})
-        </button>
-        <button
-          onClick={() => setSubTab('contributions')}
-          className={`py-2 px-4 rounded-lg text-xs font-mono font-bold ${
-            subTab === 'contributions' ? 'bg-gold-500 text-dark-950' : 'bg-dark-900 text-gray-400 border border-gray-800'
-          }`}
-        >
-          Aportaciones Recibidas ({contributions.length})
-        </button>
+      {actionError && (
+        <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-mono flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{actionError}</span>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-800 pb-3">
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => setSubTab('goals')}
+            className={`py-2 px-4 rounded-lg text-xs font-mono font-bold ${
+              subTab === 'goals' ? 'bg-gold-500 text-dark-950' : 'bg-dark-900 text-gray-400 border border-gray-800'
+            }`}
+          >
+            Objetivos ({goals.length})
+          </button>
+          <button
+            onClick={() => setSubTab('contributions')}
+            className={`py-2 px-4 rounded-lg text-xs font-mono font-bold ${
+              subTab === 'contributions' ? 'bg-gold-500 text-dark-950' : 'bg-dark-900 text-gray-400 border border-gray-800'
+            }`}
+          >
+            Aportaciones Recibidas ({contributions.length})
+          </button>
+        </div>
+
+        {subTab === 'contributions' && (
+          <div className="relative w-full sm:w-72">
+            <Search className="w-3.5 h-3.5 text-gray-500 absolute left-3 top-2.5" />
+            <input
+              type="text"
+              value={contribSearch}
+              onChange={e => setContribSearch(e.target.value)}
+              placeholder="Buscar ref, alias, email, objetivo..."
+              className="w-full bg-dark-950 border border-gray-700 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white"
+            />
+          </div>
+        )}
       </div>
 
       {loading ? (
@@ -219,7 +389,7 @@ export function CrowdfundingAdmin({ token }) {
                 )}
                 <div className="flex justify-between items-start gap-2">
                   <h4 className="font-bold text-white text-base">{g.title}</h4>
-                  <span className={`text-[10px] font-mono px-2 py-0.5 rounded ${g.active ? 'bg-emerald-500/20 text-emerald-400' : 'bg-gray-800 text-gray-400'}`}>
+                  <span className={`text-[10px] font-mono px-2 py-0.5 rounded shrink-0 ${g.active ? 'bg-emerald-500/20 text-emerald-400' : 'bg-gray-800 text-gray-400'}`}>
                     {g.active ? 'ACTIVO' : 'INACTIVO'}
                   </span>
                 </div>
@@ -270,7 +440,13 @@ export function CrowdfundingAdmin({ token }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-800">
-              {contributions.map(c => (
+              {filteredContributions.length === 0 ? (
+                <tr>
+                  <td colSpan="6" className="p-6 text-center text-gray-500">
+                    No se encontraron aportaciones.
+                  </td>
+                </tr>
+              ) : filteredContributions.map(c => (
                 <tr key={c.id} className="hover:bg-white/[0.02]">
                   <td className="p-3">
                     <span className="text-gold-300 font-bold block">{c.orderNumber}</span>
@@ -294,7 +470,7 @@ export function CrowdfundingAdmin({ token }) {
                       {c.paymentStatus}
                     </span>
                   </td>
-                  <td className="p-3 text-right space-x-1.5">
+                  <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
                     {c.paymentStatus !== 'PAID' && (
                       <button
                         onClick={() => handleContributionStatus(c, 'PAID')}
@@ -321,8 +497,8 @@ export function CrowdfundingAdmin({ token }) {
 
       {/* MODAL CREAR / EDITAR OBJETIVO */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className="glass-modal rounded-2xl p-6 max-w-lg w-full border border-gold-500/40 text-gray-100 space-y-4 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
+          <div className="glass-modal rounded-2xl p-5 sm:p-6 max-w-lg w-full border border-gold-500/40 text-gray-100 space-y-4 my-auto max-h-[92dvh] overflow-y-auto">
             <div className="flex justify-between items-center pb-2 border-b border-gray-800">
               <h4 className="font-brand font-bold text-base text-gold-300">
                 {editingId ? 'Editar Objetivo de Crowdfunding' : 'Nuevo Objetivo de Crowdfunding'}
@@ -355,7 +531,7 @@ export function CrowdfundingAdmin({ token }) {
 
               <div>
                 <label className="block text-gray-300 mb-1">Imagen del Objetivo</label>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
                     value={form.imageUrl}
@@ -363,7 +539,7 @@ export function CrowdfundingAdmin({ token }) {
                     placeholder="https://... o subir desde PC"
                     className="flex-1 bg-dark-950 border border-gray-700 rounded px-3 py-2 text-white"
                   />
-                  <label className="cursor-pointer py-2 px-3 rounded bg-bordeaux-800 border border-gold-500/40 text-gold-300 font-bold flex items-center gap-1 whitespace-nowrap">
+                  <label className="cursor-pointer py-2 px-3 rounded bg-bordeaux-800 border border-gold-500/40 text-gold-300 font-bold flex items-center justify-center gap-1 whitespace-nowrap">
                     <Upload className="w-3.5 h-3.5" />
                     {uploadingImg ? '...' : 'Subir'}
                     <input type="file" accept="image/*" onChange={handleUploadImage} className="hidden" />
@@ -371,7 +547,7 @@ export function CrowdfundingAdmin({ token }) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-gray-300 mb-1">Objetivo (€) *</label>
                   <input
@@ -417,7 +593,7 @@ export function CrowdfundingAdmin({ token }) {
                 />
               </div>
 
-              <div className="flex items-center gap-4 pt-1">
+              <div className="flex flex-wrap items-center gap-4 pt-1">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" checked={form.active} onChange={e => setForm({ ...form, active: e.target.checked })} />
                   <span>Activo y visible</span>
@@ -432,6 +608,142 @@ export function CrowdfundingAdmin({ token }) {
                 <button type="button" onClick={() => setShowModal(false)} className="py-2 px-3 rounded bg-dark-900 border border-gray-700 text-gray-400">Cancelar</button>
                 <button type="submit" disabled={saving} className="py-2 px-5 rounded bg-gold-500 hover:bg-gold-400 text-dark-950 font-bold uppercase">
                   {saving ? 'Guardando...' : 'Guardar Objetivo'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL REGISTRAR APORTACIÓN EXTERNA */}
+      {showManualModal && (
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md overflow-y-auto">
+          <div className="glass-modal rounded-2xl p-5 sm:p-6 max-w-lg w-full border border-gold-500/40 text-gray-100 space-y-4 my-auto max-h-[92dvh] overflow-y-auto">
+            <div className="flex justify-between items-center pb-2 border-b border-gray-800">
+              <h4 className="font-brand font-bold text-base text-gold-300 flex items-center gap-2">
+                <DollarSign className="w-4 h-4 text-gold-400" />
+                Registrar Aportación Externa
+              </h4>
+              <button onClick={() => setShowManualModal(false)} className="text-gray-400 hover:text-white"><X className="w-5 h-5" /></button>
+            </div>
+
+            <form onSubmit={handleSaveManualContribution} className="space-y-3.5 text-xs font-mono">
+              <div>
+                <label className="block text-gray-300 mb-1">Objetivo de Crowdfunding *</label>
+                <select
+                  value={manualForm.goalId}
+                  onChange={e => setManualForm({ ...manualForm, goalId: e.target.value })}
+                  required
+                  className="w-full bg-dark-950 border border-gray-700 rounded-lg px-3 py-2 text-white"
+                >
+                  <option value="">-- Seleccionar Objetivo --</option>
+                  {goals.map(g => (
+                    <option key={g.id} value={g.id}>{g.title} ({g.raisedAmount}€ / {g.targetAmount}€)</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-gray-300 mb-1">Vincular a Miembro del Reino (Opcional)</label>
+                <select
+                  value={manualForm.memberId}
+                  onChange={e => handleSelectMemberForManual(e.target.value)}
+                  className="w-full bg-dark-950 border border-gray-700 rounded-lg px-3 py-2 text-white"
+                >
+                  <option value="">-- Aportación sin ficha vinculada (Alias manual) --</option>
+                  {members.map(m => (
+                    <option key={m.id} value={m.id}>
+                      {m.memberNumber || '#'} · {m.alias}{m.email ? ` (${m.email})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-gray-300 mb-1">Alias / Nombre *</label>
+                  <input
+                    type="text"
+                    value={manualForm.alias}
+                    onChange={e => setManualForm({ ...manualForm, alias: e.target.value })}
+                    placeholder="Ej: Devoto_Kenshi"
+                    className="w-full bg-dark-950 border border-gray-700 rounded-lg px-3 py-2 text-white"
+                    required={!manualForm.memberId}
+                  />
+                </div>
+                <div>
+                  <label className="block text-gray-300 mb-1">Email (opcional)</label>
+                  <input
+                    type="email"
+                    value={manualForm.email}
+                    onChange={e => setManualForm({ ...manualForm, email: e.target.value })}
+                    placeholder="sumiso@email.com"
+                    className="w-full bg-dark-950 border border-gray-700 rounded-lg px-3 py-2 text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-gold-300 mb-1">Importe (€) *</label>
+                  <input
+                    type="number"
+                    min="0.5"
+                    step="0.5"
+                    value={manualForm.amount}
+                    onChange={e => setManualForm({ ...manualForm, amount: e.target.value })}
+                    placeholder="50"
+                    className="w-full bg-dark-950 border border-gold-500/40 rounded-lg px-3 py-2 text-gold-300 font-bold"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-gray-300 mb-1">Método Externo *</label>
+                  <select
+                    value={manualForm.paymentMethod}
+                    onChange={e => setManualForm({ ...manualForm, paymentMethod: e.target.value })}
+                    className="w-full bg-dark-950 border border-gray-700 rounded-lg px-3 py-2 text-white"
+                  >
+                    <option value="BIZUM">Bizum</option>
+                    <option value="PAYPAL">PayPal</option>
+                    <option value="TRANSFERENCIA">Transferencia</option>
+                    <option value="EFECTIVO">Efectivo / Cashmeet</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-gray-300 mb-1">Nota / Concepto (opcional)</label>
+                <input
+                  type="text"
+                  value={manualForm.note}
+                  onChange={e => setManualForm({ ...manualForm, note: e.target.value })}
+                  placeholder="Ej: Bizum directo confirmado por Telegram"
+                  className="w-full bg-dark-950 border border-gray-700 rounded-lg px-3 py-2 text-white"
+                />
+              </div>
+
+              {manualError && (
+                <div className="p-2.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-300 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{manualError}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-gray-800">
+                <button
+                  type="button"
+                  onClick={() => setShowManualModal(false)}
+                  className="py-2 px-3 rounded-lg bg-dark-900 border border-gray-700 text-gray-400"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingManual}
+                  className="py-2 px-5 rounded-lg bg-gold-500 hover:bg-gold-400 text-dark-950 font-bold uppercase disabled:opacity-50"
+                >
+                  {savingManual ? 'Registrando...' : 'Registrar y Sumar'}
                 </button>
               </div>
             </form>

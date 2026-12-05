@@ -317,10 +317,10 @@ export default function YakuzaPrincessPage({ princessConfig, onNavigateToStore, 
       </div>
 
       {/* Sub-Navigation Tabs */}
-      <div className="flex justify-center gap-2 border-b border-gold-500/30 pb-4 overflow-x-auto">
+      <div className="flex justify-start sm:justify-center gap-2 border-b border-gold-500/30 pb-4 overflow-x-auto no-scrollbar px-1">
         <button
           onClick={() => setActiveTab('normas')}
-          className={`py-2.5 px-6 rounded-full font-sans text-xs uppercase tracking-widest transition-all ${activeTab === 'normas'
+          className={`py-2.5 px-4 sm:px-6 rounded-full font-sans text-xs uppercase tracking-widest transition-all whitespace-nowrap shrink-0 ${activeTab === 'normas'
               ? 'bg-bordeaux-600/80 text-gold-300 font-bold border border-gold-500/60 shadow-lg shadow-bordeaux-700/50'
               : 'bg-dark-950/80 border border-gold-500/20 text-ivory-400 hover:text-white'
             }`}
@@ -329,7 +329,7 @@ export default function YakuzaPrincessPage({ princessConfig, onNavigateToStore, 
         </button>
         <button
           onClick={() => setActiveTab('presentate')}
-          className={`py-2.5 px-6 rounded-full font-sans text-xs uppercase tracking-widest transition-all ${activeTab === 'presentate'
+          className={`py-2.5 px-4 sm:px-6 rounded-full font-sans text-xs uppercase tracking-widest transition-all whitespace-nowrap shrink-0 ${activeTab === 'presentate'
               ? 'bg-bordeaux-600/80 text-gold-300 font-bold border border-gold-500/60 shadow-lg shadow-bordeaux-700/50'
               : 'bg-dark-950/80 border border-gold-500/20 text-ivory-400 hover:text-white'
             }`}
@@ -338,7 +338,7 @@ export default function YakuzaPrincessPage({ princessConfig, onNavigateToStore, 
         </button>
         <button
           onClick={() => setActiveTab('reino')}
-          className={`py-2.5 px-6 rounded-full font-sans text-xs uppercase tracking-widest transition-all ${activeTab === 'reino'
+          className={`py-2.5 px-4 sm:px-6 rounded-full font-sans text-xs uppercase tracking-widest transition-all whitespace-nowrap shrink-0 ${activeTab === 'reino'
               ? 'bg-bordeaux-600/80 text-gold-300 font-bold border border-gold-500/60 shadow-lg shadow-bordeaux-700/50'
               : 'bg-dark-950/80 border border-gold-500/20 text-ivory-400 hover:text-white'
             }`}

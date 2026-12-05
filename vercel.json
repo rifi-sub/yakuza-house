@@ -1,4 +1,15 @@
 {
+  "headers": [
+    {
+      "source": "/sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/:path*",
@@ -9,7 +20,7 @@
       "destination": "https://alilyback.duckdns.org/uploads/:path*"
     },
     {
-      "source": "/((?!api|uploads).*)",
+      "source": "/((?!api|uploads|sw\\.js|manifest\\.json).*)",
       "destination": "/index.html"
     }
   ]

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Package, Plus, Edit, Trash2, Eye, EyeOff, ShieldAlert, Sparkles, RefreshCw, CheckCircle, Clock, Filter, Lock, Save, Copy, Upload, Image as ImageIcon, X, Heart, Crown, Users, Castle, BookOpen, Inbox, ShoppingBag, Gift, MessageSquare, Trophy, Truck } from 'lucide-react';
+import { Package, Plus, Edit, Trash2, Eye, EyeOff, ShieldAlert, Sparkles, RefreshCw, CheckCircle, Clock, Filter, Lock, Save, Copy, Upload, Image as ImageIcon, X, Heart, Crown, Users, Castle, BookOpen, Inbox, ShoppingBag, Gift, MessageSquare, Trophy, Truck, DollarSign, TrendingUp, Search } from 'lucide-react';
 import { API_BASE, resolveMediaUrl, safeFetchJson } from '../config';
 import princessVideo from '../princess-yakuza.mp4';
 import { MediaPickerModal } from './MediaPickerModal';
@@ -30,6 +30,8 @@ const ROUTE_TAB_MAP = {
   'shipping': 'shipping',
   'crowdfunding': 'crowdfunding',
   'regalos': 'crowdfunding',
+  'suscripciones': 'subscriptions',
+  'subscriptions': 'subscriptions',
   'crm': 'kingdom_crm',
   'chat': 'kingdom_chat',
   'mensajes': 'kingdom_chat',
@@ -54,6 +56,7 @@ const TAB_ROUTE_MAP = {
   'packaging': '/admin/paqueteria',
   'shipping': '/admin/envios',
   'crowdfunding': '/admin/crowdfunding',
+  'subscriptions': '/admin/suscripciones',
   'kingdom_crm': '/admin/crm',
   'kingdom_chat': '/admin/chat',
   'kingdom_hierarchy': '/admin/jerarquia',
@@ -77,6 +80,10 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
   const [loginError, setLoginError] = useState('');
 
   const [activeTab, setActiveTab] = useState('orders'); // orders, items, categories, reviews, banner, princess, launch, extras, packaging
+
+  // Detectar ?memberId= en URL para preseleccionar conversación en Chat Admin
+  const searchParams = new URLSearchParams(location.search);
+  const chatMemberId = searchParams.get('memberId');
 
   // Detectar si estamos en una subpágina de sumiso: /admin/crm/:memberId o /admin/crm/member/:memberId
   const crmMemberMatch = location.pathname.match(/\/admin\/crm\/(?:member\/)?([a-zA-Z0-9_-]+)/);
@@ -107,6 +114,10 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
   const [banner, setBanner] = useState({ badge: '', title: '', subtitle: '', bgImageUrl: '', buttonText: '' });
   const [extras, setExtras] = useState([]);
   const [packaging, setPackaging] = useState([]);
+  const [revenueSummary, setRevenueSummary] = useState(null);
+  const [adminSubscriptions, setAdminSubscriptions] = useState({ kingdomSubscriptions: [], storeSubscriptionOrders: [] });
+  const [subscriptionSearch, setSubscriptionSearch] = useState('');
+  const [newTierForm, setNewTierForm] = useState({ name: '', price: '', description: '' });
   const launchDefaults = {
     state: 'soon',
     enabled: true,
@@ -332,6 +343,34 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
     setToken('');
   };
 
+  const fetchRevenueSummary = () => {
+    if (!token) return;
+    fetch(`${API_BASE}/api/store/admin/revenue-summary`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (data && typeof data === 'object' && !data.error) setRevenueSummary(data);
+      })
+      .catch(() => {});
+  };
+
+  const fetchSubscriptions = () => {
+    if (!token) return;
+    fetch(`${API_BASE}/api/store/admin/subscriptions`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (!data || data.error) return;
+        if (Array.isArray(data)) {
+          setAdminSubscriptions({ kingdomSubscriptions: data, storeSubscriptionOrders: [] });
+        } else {
+          setAdminSubscriptions({
+            kingdomSubscriptions: data.kingdomSubscriptions || data.automaticSubscriptions || data.subscriptions || [],
+            storeSubscriptionOrders: data.storeSubscriptionOrders || data.subscriptionOrders || data.orders || []
+          });
+        }
+      })
+      .catch(() => {});
+  };
+
   // Fetch all admin datasets
   const fetchAllData = () => {
     if (!token) return;
@@ -348,9 +387,11 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
       fetch(`${API_BASE}/api/store/admin/extras`, { headers }).then(r => r.json()),
       fetch(`${API_BASE}/api/store/admin/packaging`, { headers }).then(r => r.json()),
       fetch(`${API_BASE}/api/store/launch`).then(r => r.json()).catch(() => null),
-      fetch(`${API_BASE}/api/store/princess`).then(r => r.json()).catch(() => null)
+      fetch(`${API_BASE}/api/store/princess`).then(r => r.json()).catch(() => null),
+      fetch(`${API_BASE}/api/store/admin/revenue-summary`, { headers }).then(r => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`${API_BASE}/api/store/admin/subscriptions`, { headers }).then(r => (r.ok ? r.json() : null)).catch(() => null)
     ])
-      .then(([ordersData, itemsData, categoriesData, reviewsData, bannerData, extrasData, packagingData, launchData, princessData]) => {
+      .then(([ordersData, itemsData, categoriesData, reviewsData, bannerData, extrasData, packagingData, launchData, princessData, revData, subData]) => {
         if (ordersData?.error || itemsData?.error || categoriesData?.error) {
           console.warn('[AdminPanel] Token de sesión expirado o inválido. Cerrando sesión...');
           handleLogout();
@@ -365,6 +406,17 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
         if (bannerData && typeof bannerData === 'object') setBanner(bannerData);
         if (Array.isArray(extrasData)) setExtras(extrasData);
         if (Array.isArray(packagingData)) setPackaging(packagingData);
+        if (revData && typeof revData === 'object' && !revData.error) setRevenueSummary(revData);
+        if (subData && !subData.error) {
+          if (Array.isArray(subData)) {
+            setAdminSubscriptions({ kingdomSubscriptions: subData, storeSubscriptionOrders: [] });
+          } else {
+            setAdminSubscriptions({
+              kingdomSubscriptions: subData.kingdomSubscriptions || subData.automaticSubscriptions || subData.subscriptions || [],
+              storeSubscriptionOrders: subData.storeSubscriptionOrders || subData.subscriptionOrders || subData.orders || []
+            });
+          }
+        }
         if (launchData && typeof launchData === 'object') {
           setLaunch(prev => ({
             ...prev,
@@ -510,7 +562,7 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
       };
       if (paymentStatus) {
         body.paymentStatus = paymentStatus;
-      } else if (['PAGADO', 'EN_PROCESO', 'ENVIADO', 'ENTREGADO'].includes(newStatus)) {
+      } else if (['PAGADO', 'VERIFICADO', 'EN_PREPARACION', 'EN_PROCESO', 'ENVIADO', 'ENTREGADO', 'COMPLETADO'].includes(newStatus)) {
         body.paymentStatus = 'PAID';
       } else if (newStatus === 'PAGO_PENDIENTE') {
         body.paymentStatus = 'PENDING';
@@ -529,6 +581,8 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
       if (selectedOrder && selectedOrder.id === orderId) {
         setSelectedOrder(updated);
       }
+      fetchRevenueSummary();
+      fetchSubscriptions();
       if (updated.itemCode === 'SORTEO-2K') {
         fetchAllData();
       }
@@ -541,8 +595,19 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
   const handleSaveItem = async (e) => {
     e.preventDefault();
     try {
-      const url = editingItem?.id ? `${API_BASE}/api/store/admin/items/${editingItem.id}` : `${API_BASE}/api/store/admin/items`;
-      const method = editingItem?.id ? 'PUT' : 'POST';
+      const isEdit = Boolean(editingItem?.id);
+      const url = isEdit ? `${API_BASE}/api/store/admin/items/${editingItem.id}` : `${API_BASE}/api/store/admin/items`;
+      const method = isEdit ? 'PUT' : 'POST';
+
+      const cfg = parsePurchaseConfig(itemForm.purchaseConfig);
+      const skipDefaultTiers =
+        (itemForm.productType || 'PHYSICAL') !== 'PHYSICAL' ||
+        Boolean(cfg.useCustomOptionsOnly) ||
+        (Array.isArray(cfg.variants) && cfg.variants.length > 0);
+
+      const payload = isEdit
+        ? itemForm
+        : { ...itemForm, skipDefaultTiers };
 
       const res = await fetch(url, {
         method,
@@ -550,12 +615,76 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify(itemForm)
+        body: JSON.stringify(payload)
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Error guardando artículo');
 
       setEditingItem(null);
+      fetchAllData();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  // Gestión de Tiers de un artículo existente
+  const handleCreateItemTier = async (itemId) => {
+    if (!newTierForm.name.trim()) return alert('Indica el nombre de la modalidad/tier.');
+    try {
+      const res = await fetch(`${API_BASE}/api/store/admin/items/${itemId}/tiers`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          name: newTierForm.name.trim(),
+          price: parseFloat(newTierForm.price) || 0,
+          description: newTierForm.description.trim() || null,
+          tierType: 'CUSTOM'
+        })
+      });
+      const created = await res.json();
+      if (!res.ok) throw new Error(created.error || 'Error creando modalidad');
+      setEditingItem(prev => prev ? { ...prev, tiers: [...(prev.tiers || []), created] } : prev);
+      setNewTierForm({ name: '', price: '', description: '' });
+      fetchAllData();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleUpdateItemTier = async (tierId, patch) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/store/admin/tiers/${tierId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(patch)
+      });
+      const updated = await res.json();
+      if (!res.ok) throw new Error(updated.error || 'Error actualizando modalidad');
+      setEditingItem(prev => prev ? {
+        ...prev,
+        tiers: (prev.tiers || []).map(t => (t.id === tierId ? updated : t))
+      } : prev);
+      fetchAllData();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleDeleteItemTier = async (itemId, tierId) => {
+    if (!confirm('¿Eliminar esta modalidad/tier?')) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/store/admin/items/${itemId}/tiers/${tierId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || 'Error eliminando modalidad');
+      }
+      setEditingItem(prev => prev ? {
+        ...prev,
+        tiers: (prev.tiers || []).filter(t => t.id !== tierId)
+      } : prev);
       fetchAllData();
     } catch (err) {
       alert(err.message);
@@ -654,6 +783,19 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
       fetchAllData();
     } catch (err) {
       alert(err.message);
+    }
+  };
+
+  const handleDeletePackaging = async (id) => {
+    if (!confirm('¿Seguro que deseas eliminar esta opción de embalaje?')) return;
+    try {
+      await fetch(`${API_BASE}/api/store/admin/packaging/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      fetchAllData();
+    } catch (err) {
+      alert('Error al eliminar opción de embalaje');
     }
   };
 
@@ -983,6 +1125,7 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
       subTabs: [
         { id: 'orders', label: `Pedidos (${orders.length})`, icon: Package, badge: pendingOrdersCount > 0 ? `${pendingOrdersCount}` : null },
         { id: 'items', label: `Artículos & Catálogo (${items.length})`, icon: Sparkles },
+        { id: 'subscriptions', label: 'Suscripciones', icon: Crown },
         { id: 'crowdfunding', label: 'Crowdfunding / Regalos', icon: Gift },
         { id: 'categories', label: `Categorías (${categories.length})`, icon: Filter },
         { id: 'shipping', label: 'Métodos de Envío', icon: Truck },
@@ -1037,7 +1180,7 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
           <h1 className="font-sans font-extrabold text-2xl text-white">Gestión de Yakuza Store</h1>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto">
           <button
             onClick={handleSeedDefault}
             className="py-2 px-3 rounded-lg bg-gold-500/10 hover:bg-gold-500/20 text-gold-400 border border-gold-500/30 text-xs font-mono flex items-center gap-1.5"
@@ -1128,15 +1271,138 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
 
       {/* TAB 1: ORDERS */}
       {activeTab === 'orders' && (
-        <div className="space-y-4">
-          <div className="flex justify-between items-center text-xs text-gray-400">
-            <span>Mostrando todos los pedidos en tiempo real</span>
-            <button onClick={fetchAllData} className="text-gold-400 hover:underline flex items-center gap-1 font-mono">
-              <RefreshCw className="w-3.5 h-3.5" /> Actualizar
-            </button>
+        <div className="space-y-5">
+          {/* Resumen Económico / Ingresos Generales */}
+          <div className="glass-panel rounded-2xl p-4 sm:p-5 border border-gold-500/30 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-gold-400" />
+                <h3 className="font-brand font-bold text-sm sm:text-base text-gold-300 uppercase tracking-wider">
+                  Resumen Económico / Ingresos Generales
+                </h3>
+              </div>
+              <button
+                onClick={fetchAllData}
+                className="text-gold-400 hover:underline flex items-center gap-1 font-mono text-xs"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Actualizar
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-left font-mono">
+              {[
+                {
+                  label: 'Total Ingresos Generales',
+                  val: `${Number(revenueSummary?.totalGeneral ?? revenueSummary?.totalRevenue ?? revenueSummary?.total ?? 0).toFixed(2)}€`,
+                  cls: 'border-gold-400/50 bg-gold-500/10 text-gold-300'
+                },
+                {
+                  label: 'Ingresos del Mes',
+                  val: `${Number(revenueSummary?.monthlyRevenue ?? revenueSummary?.monthRevenue ?? revenueSummary?.currentMonth ?? 0).toFixed(2)}€`,
+                  cls: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                },
+                {
+                  label: 'Tienda',
+                  val: `${Number(revenueSummary?.storeRevenue ?? revenueSummary?.store ?? 0).toFixed(2)}€`,
+                  cls: 'border-gray-800 bg-dark-950/90 text-white'
+                },
+                {
+                  label: 'Suscripciones',
+                  val: `${Number(revenueSummary?.subscriptionsRevenue ?? revenueSummary?.subscriptions ?? 0).toFixed(2)}€`,
+                  cls: 'border-gray-800 bg-dark-950/90 text-purple-300'
+                },
+                {
+                  label: 'Crowdfunding',
+                  val: `${Number(revenueSummary?.crowdfundingRevenue ?? revenueSummary?.crowdfunding ?? 0).toFixed(2)}€`,
+                  cls: 'border-gray-800 bg-dark-950/90 text-pink-300'
+                },
+                {
+                  label: 'Tributos Manuales',
+                  val: `${Number(revenueSummary?.manualTributesRevenue ?? revenueSummary?.manualTributes ?? revenueSummary?.tributesRevenue ?? 0).toFixed(2)}€`,
+                  cls: 'border-gray-800 bg-dark-950/90 text-sky-300'
+                },
+                {
+                  label: 'Pedidos Pendientes',
+                  val: `${revenueSummary?.pendingOrdersCount ?? revenueSummary?.pendingOrders ?? pendingOrdersCount}`,
+                  cls: 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                }
+              ].map((kpi, idx) => (
+                <div key={idx} className={`p-3 rounded-xl border ${kpi.cls}`}>
+                  <span className="block text-[9px] uppercase text-gray-400 leading-tight mb-1">{kpi.label}</span>
+                  <span className="font-bold text-sm sm:text-base block truncate">{kpi.val}</span>
+                </div>
+              ))}
+            </div>
           </div>
 
-          <div className="glass-panel rounded-xl overflow-hidden border border-gray-800">
+          <div className="flex justify-between items-center text-xs text-gray-400">
+            <span>Mostrando todos los pedidos en tiempo real ({orders.length})</span>
+          </div>
+
+          {/* Vista móvil en tarjetas para Pedidos */}
+          <div className="md:hidden space-y-3">
+            {orders.length === 0 ? (
+              <div className="glass-panel rounded-xl p-6 text-center text-gray-500 font-mono text-xs border border-gray-800">
+                No hay pedidos registrados.
+              </div>
+            ) : (
+              orders.map(ord => (
+                <div key={ord.id} className="glass-panel rounded-xl p-4 border border-gray-800 space-y-3 text-xs font-mono">
+                  <div className="flex items-start justify-between gap-2 border-b border-gray-800 pb-2">
+                    <div>
+                      <span className="font-bold text-gold-400 block">{ord.orderNumber}</span>
+                      <span className="font-sans font-semibold text-white text-sm">{ord.itemName}</span>
+                      <span className="text-[10px] text-gray-400 block">{ord.tierName}</span>
+                    </div>
+                    <span className="font-sans font-black text-base text-gold-300 shrink-0">{ord.totalAmount.toFixed(2)}€</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div>
+                      <span className="text-gray-500 block">Comprador</span>
+                      <span className="text-white font-sans font-medium">{ord.alias}</span>
+                    </div>
+                    <div>
+                      <span className="text-gray-500 block">Contacto</span>
+                      <span className="text-crimson-300">{ord.contactChannel}: {ord.contactHandle}</span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-800">
+                    <button
+                      type="button"
+                      onClick={() => handleUpdateOrderStatus(ord.id, ord.orderStatus, ord.paymentStatus === 'PAID' ? 'PENDING' : 'PAID')}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold border ${
+                        ord.paymentStatus === 'PAID'
+                          ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                          : 'bg-amber-500/20 text-amber-400 border-amber-500/40'
+                      }`}
+                    >
+                      {ord.paymentStatus === 'PAID' ? '✓ PAID' : 'PENDING'}
+                    </button>
+                    <select
+                      value={ord.orderStatus}
+                      onChange={(e) => handleUpdateOrderStatus(ord.id, e.target.value)}
+                      className="bg-dark-950 border border-gray-700 rounded px-2 py-1 text-[11px] text-white"
+                    >
+                      {orderStatuses.map(st => (
+                        <option key={st} value={st}>{st}</option>
+                      ))}
+                    </select>
+                    <button
+                      onClick={() => {
+                        setSelectedOrder(ord);
+                        setInternalNotesInput(ord.internalNotes || '');
+                      }}
+                      className="py-1 px-2.5 rounded bg-dark-900 border border-gray-700 text-gray-200 flex items-center gap-1"
+                    >
+                      <Eye className="w-3.5 h-3.5" /> Detalle
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block glass-panel rounded-xl overflow-hidden border border-gray-800">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs font-mono">
                 <thead className="bg-dark-950 text-gray-400 uppercase border-b border-gray-800">
@@ -1180,7 +1446,7 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
                           <span className="text-[10px] text-gray-300">{ord.contactHandle}</span>
                         </td>
                         <td className="p-3.5 text-gray-300">
-                          {ord.vintedPreference === 'VINTED' ? 'Vinted 🛒' : ord.vintedPreference === 'DECIDE_LATER' ? 'Decidir luego' : 'Directa'}
+                          {ord.vintedPreference === 'VINTED' ? 'Vinted 🛒' : ord.vintedPreference === 'DECIDE_LATER' ? 'Decidir luego' : ord.vintedPreference === 'DIGITAL' ? 'Digital' : 'Directa'}
                         </td>
                         <td className="p-3.5 font-sans font-bold text-white text-sm">{ord.totalAmount.toFixed(2)}€</td>
                         <td className="p-3.5">
@@ -1255,6 +1521,200 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
           </div>
         </div>
       )}
+
+      {/* TAB: SUSCRIPCIONES (AUTOMÁTICAS, CONCEDIDAS Y PEDIDOS) */}
+      {activeTab === 'subscriptions' && (() => {
+        const q = subscriptionSearch.trim().toLowerCase();
+        const kSubs = (adminSubscriptions.kingdomSubscriptions || []).filter(s =>
+          !q ||
+          (s.member?.alias || s.memberAlias || '').toLowerCase().includes(q) ||
+          (s.member?.memberNumber || '').toLowerCase().includes(q) ||
+          (s.group?.name || '').toLowerCase().includes(q) ||
+          (s.grantReason || '').toLowerCase().includes(q) ||
+          (s.status || '').toLowerCase().includes(q)
+        );
+        const sOrders = (adminSubscriptions.storeSubscriptionOrders || []).filter(o =>
+          !q ||
+          (o.orderNumber || '').toLowerCase().includes(q) ||
+          (o.alias || '').toLowerCase().includes(q) ||
+          (o.itemName || '').toLowerCase().includes(q) ||
+          (o.contactHandle || '').toLowerCase().includes(q) ||
+          (o.paymentStatus || '').toLowerCase().includes(q)
+        );
+
+        return (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-dark-950/80 p-5 rounded-xl border border-gold-500/30">
+              <div>
+                <h3 className="font-brand font-bold text-lg text-white flex items-center gap-2">
+                  <Crown className="w-5 h-5 text-gold-400" />
+                  Suscripciones del Reino & Tienda
+                </h3>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  Control centralizado de suscripciones automáticas/concedidas en el Reino y pedidos de suscripción en tienda (Telegram, Instagram, SockSub).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <div className="relative flex-1 sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-gray-500 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={subscriptionSearch}
+                    onChange={e => setSubscriptionSearch(e.target.value)}
+                    placeholder="Filtrar alias, plataforma, estado..."
+                    className="w-full bg-dark-900 border border-gray-700 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white"
+                  />
+                </div>
+                <button
+                  onClick={fetchSubscriptions}
+                  className="p-2 rounded-lg bg-dark-900 border border-gray-700 text-gray-300 hover:text-white"
+                  title="Actualizar Suscripciones"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Suscripciones del Reino (KingdomSubscription) */}
+            <div className="space-y-3">
+              <h4 className="text-xs font-mono font-bold uppercase text-gold-400 tracking-wider">
+                Suscripciones del Reino (Automáticas y Concedidas) — {kSubs.length}
+              </h4>
+              <div className="glass-panel rounded-xl overflow-hidden border border-gray-800">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs font-mono">
+                    <thead className="bg-dark-950 text-gray-400 uppercase text-[10px] border-b border-gray-800">
+                      <tr>
+                        <th className="p-3">Miembro</th>
+                        <th className="p-3">Rango / Motivo</th>
+                        <th className="p-3">Método</th>
+                        <th className="p-3">Fechas</th>
+                        <th className="p-3">Importe</th>
+                        <th className="p-3">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-800/70">
+                      {kSubs.length === 0 ? (
+                        <tr>
+                          <td colSpan="6" className="p-6 text-center text-gray-500">
+                            No hay suscripciones del Reino registradas.
+                          </td>
+                        </tr>
+                      ) : kSubs.map(sub => (
+                        <tr key={sub.id} className="hover:bg-white/[0.02]">
+                          <td className="p-3">
+                            {sub.memberId ? (
+                              <button
+                                onClick={() => navigate(`/admin/crm/${sub.memberId}`)}
+                                className="text-gold-300 hover:underline font-bold text-left"
+                              >
+                                {sub.member?.memberNumber || '#'} {sub.member?.alias || sub.memberAlias || 'Miembro'}
+                              </button>
+                            ) : (
+                              <span className="text-white font-bold">{sub.member?.alias || sub.memberAlias || '—'}</span>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            <span className="text-white block font-sans font-semibold">{sub.group?.name || 'Acceso Reino'}</span>
+                            {sub.grantReason && <span className="text-[10px] text-gray-400">{sub.grantReason}</span>}
+                          </td>
+                          <td className="p-3 text-gray-300">{sub.activationMethod || 'MANUAL_GRANT'}</td>
+                          <td className="p-3 text-[11px]">
+                            <span className="block text-gray-300">Inicio: {sub.startDate ? new Date(sub.startDate).toLocaleDateString('es-ES') : '—'}</span>
+                            <span className="block text-gray-500">Fin: {sub.endDate ? new Date(sub.endDate).toLocaleDateString('es-ES') : 'Indefinida'}</span>
+                          </td>
+                          <td className="p-3 font-bold text-gold-300">
+                            {sub.amount != null ? `${Number(sub.amount).toFixed(2)}€` : '—'}
+                          </td>
+                          <td className="p-3">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              sub.status === 'ACTIVE' ? 'bg-emerald-500/20 text-emerald-400' :
+                              sub.status === 'PENDING_RENEWAL' ? 'bg-amber-500/20 text-amber-300' :
+                              'bg-gray-800 text-gray-400'
+                            }`}>
+                              {sub.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            {/* Pedidos de Suscripción en Tienda */}
+            <div className="space-y-3">
+              <h4 className="text-xs font-mono font-bold uppercase text-gold-400 tracking-wider">
+                Pedidos de Suscripción en Tienda (Telegram / IG / SockSub) — {sOrders.length}
+              </h4>
+              <div className="glass-panel rounded-xl overflow-hidden border border-gray-800">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs font-mono">
+                    <thead className="bg-dark-950 text-gray-400 uppercase text-[10px] border-b border-gray-800">
+                      <tr>
+                        <th className="p-3">Pedido / Fecha</th>
+                        <th className="p-3">Suscripción</th>
+                        <th className="p-3">Usuario / Contacto</th>
+                        <th className="p-3">Duración</th>
+                        <th className="p-3">Importe</th>
+                        <th className="p-3">Estado</th>
+                        <th className="p-3 text-right">Detalle</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-800/70">
+                      {sOrders.length === 0 ? (
+                        <tr>
+                          <td colSpan="7" className="p-6 text-center text-gray-500">
+                            No hay pedidos de suscripción registrados.
+                          </td>
+                        </tr>
+                      ) : sOrders.map(ord => (
+                        <tr key={ord.id} className="hover:bg-white/[0.02]">
+                          <td className="p-3">
+                            <span className="text-gold-300 font-bold block">{ord.orderNumber}</span>
+                            <span className="text-[10px] text-gray-500">{new Date(ord.createdAt).toLocaleDateString('es-ES')}</span>
+                          </td>
+                          <td className="p-3">
+                            <span className="text-white font-sans font-bold block">{ord.itemName}</span>
+                            <span className="text-[10px] text-gray-400">{ord.tierName}</span>
+                          </td>
+                          <td className="p-3">
+                            <span className="text-white block">{ord.alias}</span>
+                            <span className="text-[10px] text-gold-400">{ord.contactChannel}: {ord.contactHandle}</span>
+                          </td>
+                          <td className="p-3 text-gray-300">
+                            {ord.selectedMonths ? `${ord.selectedMonths} ${ord.selectedMonths === 1 ? 'mes' : 'meses'}` : '1 mes'}
+                          </td>
+                          <td className="p-3 font-bold text-gold-300">{Number(ord.totalAmount || 0).toFixed(2)}€</td>
+                          <td className="p-3">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold block w-fit ${
+                              ord.paymentStatus === 'PAID' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-300'
+                            }`}>
+                              {ord.paymentStatus} · {ord.orderStatus}
+                            </span>
+                          </td>
+                          <td className="p-3 text-right">
+                            <button
+                              onClick={() => {
+                                setSelectedOrder(ord);
+                                setInternalNotesInput(ord.internalNotes || '');
+                              }}
+                              className="p-1.5 rounded bg-dark-900 border border-gray-700 text-gray-300 hover:text-white"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* TAB 2: ITEMS & CONDITIONS EDITOR WITH DRAG & DROP */}
       {activeTab === 'items' && (
@@ -2741,14 +3201,14 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
 
       {/* EDIT ITEM MODAL WITH PHOTO UPLOAD & URL */}
       {editingItem !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
-          <div className="glass-modal rounded-2xl p-6 w-full max-w-2xl text-gray-100 my-8">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
+          <div className="glass-modal rounded-2xl p-5 sm:p-6 w-full max-w-2xl text-gray-100 my-auto max-h-[92dvh] overflow-y-auto">
             <h3 className="font-sans font-bold text-lg text-white mb-4">
               {editingItem?.id ? 'Editar Artículo y Fotos' : 'Crear Nuevo Artículo'}
             </h3>
 
             <form onSubmit={handleSaveItem} className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-mono text-gray-300 mb-1">Código Único (ej: RIA1)</label>
                   <input
@@ -2771,7 +3231,7 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-mono text-gray-300 mb-1">Precio Inicial (€)</label>
                   <input
@@ -2834,6 +3294,88 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
                 onChangeType={(nextType) => setItemForm({ ...itemForm, productType: nextType })}
                 onChangeConfig={(nextCfg) => setItemForm({ ...itemForm, purchaseConfig: nextCfg })}
               />
+
+              {/* GESTIÓN DE MODALIDADES / TIERS EN BD (SOLO AL EDITAR) */}
+              {editingItem?.id && (
+                <div className="p-4 rounded-xl bg-dark-950 border border-gray-800 space-y-3 text-xs font-mono">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-gold-300 font-bold uppercase text-[11px]">
+                      Modalidades / Tiers en BD ({editingItem.tiers?.length || 0})
+                    </span>
+                    <span className="text-[10px] text-gray-500">
+                      Opcional si usas variantes personalizadas o producto no físico
+                    </span>
+                  </div>
+
+                  {editingItem.tiers && editingItem.tiers.length > 0 && (
+                    <div className="space-y-2">
+                      {editingItem.tiers.map(t => (
+                        <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-dark-900 border border-gray-800">
+                          <div className="min-w-0 flex-1">
+                            <span className="text-white font-bold block truncate">{t.name}</span>
+                            <span className="text-[10px] text-gray-400">{t.tierType} · {Number(t.price).toFixed(2)}€</span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateItemTier(t.id, { active: t.active === false })}
+                              className={`px-2 py-1 rounded text-[10px] font-bold ${t.active !== false ? 'bg-emerald-500/20 text-emerald-400' : 'bg-gray-800 text-gray-400'}`}
+                            >
+                              {t.active !== false ? 'Activo' : 'Oculto'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextPrice = prompt(`Nuevo precio para "${t.name}" (€):`, String(t.price));
+                                if (nextPrice !== null && nextPrice !== '') {
+                                  handleUpdateItemTier(t.id, { price: parseFloat(nextPrice) || 0 });
+                                }
+                              }}
+                              className="p-1.5 rounded bg-dark-950 border border-gray-700 text-gold-300 hover:text-white"
+                              title="Editar precio tier"
+                            >
+                              <Edit className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteItemTier(editingItem.id, t.id)}
+                              className="p-1.5 rounded bg-dark-950 border border-gray-700 text-gray-400 hover:text-red-400"
+                              title="Eliminar tier"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={newTierForm.name}
+                      onChange={e => setNewTierForm({ ...newTierForm, name: e.target.value })}
+                      placeholder="Nombre nuevo tier (ej: VIP)"
+                      className="flex-1 bg-dark-900 border border-gray-700 rounded px-2.5 py-1.5 text-[11px] text-white"
+                    />
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={newTierForm.price}
+                      onChange={e => setNewTierForm({ ...newTierForm, price: e.target.value })}
+                      placeholder="Precio €"
+                      className="w-full sm:w-24 bg-dark-900 border border-gray-700 rounded px-2.5 py-1.5 text-[11px] text-gold-300"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleCreateItemTier(editingItem.id)}
+                      className="py-1.5 px-3 rounded bg-gold-500/20 border border-gold-500/40 text-gold-300 hover:bg-gold-500 hover:text-dark-950 font-bold text-[11px] flex items-center justify-center gap-1"
+                    >
+                      <Plus className="w-3 h-3" /> Añadir Tier
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* SECCIÓN DE FOTOGRAFÍAS Y VÍDEOS */}
               <div className="bg-dark-950 p-4 rounded-xl border border-gray-800 space-y-3">
@@ -2903,10 +3445,10 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
                             <button
                               type="button"
                               onClick={() => handleDeleteItemMedia(editingItem.id, m.id)}
-                              className="absolute inset-0 bg-red-700/90 text-white flex flex-col items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity gap-0.5"
+                              className="absolute top-1 right-1 md:inset-0 bg-red-600/95 md:bg-red-700/90 text-white rounded-full md:rounded-none p-1 md:p-0 flex md:flex-col items-center justify-center opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity gap-0.5 shadow-md"
                             >
-                              <X className="w-5 h-5" />
-                              <span className="text-[9px] font-mono font-bold">BORRAR</span>
+                              <X className="w-3.5 h-3.5 md:w-5 md:h-5" />
+                              <span className="hidden md:inline text-[9px] font-mono font-bold">BORRAR</span>
                             </button>
                           </div>
                         );
@@ -2935,10 +3477,10 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
                             <button
                               type="button"
                               onClick={() => handleRemoveImage(i)}
-                              className="absolute inset-0 bg-red-700/90 text-white flex flex-col items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity gap-0.5"
+                              className="absolute top-1 right-1 md:inset-0 bg-red-600/95 md:bg-red-700/90 text-white rounded-full md:rounded-none p-1 md:p-0 flex md:flex-col items-center justify-center opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity gap-0.5 shadow-md"
                             >
-                              <X className="w-5 h-5" />
-                              <span className="text-[9px] font-mono font-bold">QUITAR</span>
+                              <X className="w-3.5 h-3.5 md:w-5 md:h-5" />
+                              <span className="hidden md:inline text-[9px] font-mono font-bold">QUITAR</span>
                             </button>
                           </div>
                         );
@@ -2994,8 +3536,8 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
 
       {/* EDIT CATEGORY MODAL */}
       {editingCategory !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
-          <div className="glass-modal rounded-2xl p-6 w-full max-w-md text-gray-100 my-8">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
+          <div className="glass-modal rounded-2xl p-5 sm:p-6 w-full max-w-md text-gray-100 my-auto max-h-[92dvh] overflow-y-auto">
             <h3 className="font-sans font-bold text-lg text-white mb-4">
               {editingCategory?.id ? 'Editar Categoría' : 'Crear Nueva Categoría'}
             </h3>
@@ -3067,8 +3609,8 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
 
       {/* EDIT REVIEW MODAL */}
       {editingReview !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
-          <div className="glass-modal rounded-2xl p-6 w-full max-w-lg text-gray-100 my-8">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
+          <div className="glass-modal rounded-2xl p-5 sm:p-6 w-full max-w-lg text-gray-100 my-auto max-h-[92dvh] overflow-y-auto">
             <h3 className="font-sans font-bold text-lg text-white mb-4">
               {editingReview?.id ? 'Editar Reseña' : 'Crear Reseña de Cliente'}
             </h3>
@@ -3089,7 +3631,7 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-mono text-gray-300 mb-1">Autor (Cliente) *</label>
                   <input
@@ -3160,8 +3702,8 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
         </div>
       )}
       {editingExtra !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
-          <div className="glass-modal rounded-2xl p-6 w-full max-w-lg text-gray-100 my-8">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
+          <div className="glass-modal rounded-2xl p-5 sm:p-6 w-full max-w-lg text-gray-100 my-auto max-h-[92dvh] overflow-y-auto">
             <h3 className="font-sans font-bold text-lg text-white mb-4">
               {editingExtra?.id ? 'Editar Extra' : 'Crear Nuevo Extra'}
             </h3>
@@ -3263,8 +3805,8 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
 
       {/* EDIT PACKAGING MODAL */}
       {editingPackaging !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
-          <div className="glass-modal rounded-2xl p-6 w-full max-w-lg text-gray-100 my-8">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
+          <div className="glass-modal rounded-2xl p-5 sm:p-6 w-full max-w-lg text-gray-100 my-auto max-h-[92dvh] overflow-y-auto">
             <h3 className="font-sans font-bold text-lg text-white mb-4">
               {editingPackaging?.id ? 'Editar Opción de Embalaje/Entrega' : 'Crear Nueva Opción de Entrega'}
             </h3>
@@ -3343,27 +3885,65 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
 
       {/* ORDER DETAILS MODAL */}
       {selectedOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
-          <div className="glass-modal rounded-2xl p-6 w-full max-w-xl text-gray-100 my-8 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md overflow-y-auto">
+          <div className="glass-modal rounded-2xl p-5 sm:p-6 w-full max-w-xl text-gray-100 my-auto max-h-[92dvh] overflow-y-auto space-y-4">
             <div className="flex justify-between items-center border-b border-gray-800 pb-3">
               <div>
                 <span className="text-xs font-mono text-gold-400 uppercase">Detalle Completo</span>
                 <h3 className="font-sans font-bold text-lg text-white">Pedido {selectedOrder.orderNumber}</h3>
               </div>
-              <button onClick={() => setSelectedOrder(null)} className="p-1 rounded bg-dark-800 text-gray-400">
+              <button onClick={() => setSelectedOrder(null)} className="p-1.5 rounded bg-dark-800 text-gray-400 hover:text-white">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="bg-dark-950 p-4 rounded-xl text-xs space-y-2 font-mono">
               <p><strong className="text-gray-400">Artículo:</strong> {selectedOrder.itemName} ({selectedOrder.itemCode || '-'})</p>
-              <p><strong className="text-gray-400">Modalidad:</strong> {selectedOrder.tierName} ({selectedOrder.tierPrice}€)</p>
+              <p><strong className="text-gray-400">Modalidad:</strong> {selectedOrder.tierName} ({Number(selectedOrder.tierPrice || 0).toFixed(2)}€)</p>
+              {selectedOrder.selectedVariantName && (
+                <p><strong className="text-gray-400">Variante / Opción:</strong> <span className="text-gold-300">{selectedOrder.selectedVariantName}</span></p>
+              )}
+              {selectedOrder.quantity > 1 && (
+                <p><strong className="text-gray-400">Cantidad:</strong> {selectedOrder.quantity} uds.</p>
+              )}
+              {selectedOrder.selectedDurationMinutes && (
+                <p><strong className="text-gray-400">Duración solicitada:</strong> {selectedOrder.selectedDurationMinutes} min</p>
+              )}
+              {selectedOrder.selectedMonths && (
+                <p><strong className="text-gray-400">Duración / Meses:</strong> {selectedOrder.selectedMonths} {selectedOrder.selectedMonths === 1 ? 'mes' : 'meses'}</p>
+              )}
               <p><strong className="text-gray-400">Alias Comprador:</strong> {selectedOrder.alias}</p>
+              {selectedOrder.email && (
+                <p><strong className="text-gray-400">Email:</strong> <span className="text-ivory-200">{selectedOrder.email}</span></p>
+              )}
               <p><strong className="text-gray-400">Canal Contacto:</strong> {selectedOrder.contactChannel} → <span className="text-gold-400 font-bold">{selectedOrder.contactHandle}</span></p>
-              <p><strong className="text-gray-400">Gestión Vinted:</strong> {selectedOrder.vintedPreference}</p>
-              <p><strong className="text-gray-400">Embalaje:</strong> {selectedOrder.packagingOptionName}</p>
+              <p><strong className="text-gray-400">Método de Pago:</strong> {selectedOrder.paymentMethod || '—'} ({selectedOrder.paymentStatus})</p>
+              <p><strong className="text-gray-400">Gestión Vinted / Entrega:</strong> {selectedOrder.vintedPreference}</p>
+              {selectedOrder.shippingMethodName && (
+                <p><strong className="text-gray-400">Envío:</strong> {selectedOrder.shippingMethodName} ({Number(selectedOrder.shippingAmount || 0).toFixed(2)}€)</p>
+              )}
+              <p><strong className="text-gray-400">Embalaje:</strong> {selectedOrder.packagingOptionName || '—'}</p>
               <p><strong className="text-gray-400">Máxima Discreción:</strong> {selectedOrder.discretionPreference ? 'Sí 🔒' : 'No'}</p>
-              <p><strong className="text-gray-400">Importe Total:</strong> <span className="text-gold-400 font-bold text-sm">{selectedOrder.totalAmount.toFixed(2)}€</span></p>
+              {Array.isArray(selectedOrder.extras) && selectedOrder.extras.length > 0 && (
+                <div className="pt-2 border-t border-gray-800">
+                  <strong className="text-gray-400 block mb-1">Extras Seleccionados:</strong>
+                  <ul className="space-y-1 pl-2">
+                    {selectedOrder.extras.map((ex, idx) => (
+                      <li key={ex.id || idx} className="flex justify-between text-ivory-200">
+                        <span>• {ex.extraName} ×{ex.quantity}</span>
+                        <span className="text-gold-300">{Number(ex.totalPrice || 0).toFixed(2)}€</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {selectedOrder.buyerNotes && (
+                <div className="pt-2 border-t border-gray-800">
+                  <strong className="text-gold-400 block mb-1">Notas del Comprador:</strong>
+                  <p className="p-2.5 rounded-lg bg-dark-900 border border-gray-800 text-ivory-200 whitespace-pre-wrap">{selectedOrder.buyerNotes}</p>
+                </div>
+              )}
+              <p className="pt-2 border-t border-gray-800"><strong className="text-gray-400">Importe Total:</strong> <span className="text-gold-400 font-bold text-sm">{Number(selectedOrder.totalAmount || 0).toFixed(2)}€</span></p>
             </div>
 
             <div>
@@ -3635,8 +4215,8 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
 
       {/* MODAL DE ASIGNACIÓN / LIBERACIÓN DE NÚMERO DE SORTEO */}
       {selectedRaffleNum !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="glass-modal p-6 rounded-2xl max-w-md w-full text-gray-100 border border-gold-500/40 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+          <div className="glass-modal p-5 sm:p-6 rounded-2xl max-w-md w-full text-gray-100 border border-gold-500/40 space-y-4 my-auto max-h-[92dvh] overflow-y-auto">
             <div className="flex justify-between items-center border-b border-gold-500/20 pb-3">
               <h3 className="font-sans font-bold text-lg text-gold-300 flex items-center gap-2">
                 🎟️ Gestionar Papeleta #{selectedRaffleNum}
@@ -3784,7 +4364,7 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
       )}
 
       {activeTab === 'kingdom_chat' && (
-        <KingdomAdminChatView token={token} />
+        <KingdomAdminChatView token={token} initialSelectedMemberId={chatMemberId} />
       )}
 
       {activeTab === 'kingdom_hierarchy' && (

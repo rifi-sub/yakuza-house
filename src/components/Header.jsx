@@ -47,25 +47,25 @@ export default function Header({
 
   return (
     <header className="sticky top-0 z-40 legibility-shield border-b border-gold-500/35 shadow-2xl">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-20">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between h-16 sm:h-20 gap-2">
           
           {/* Logo Brand (Izquierda) */}
           <div 
             onClick={handleLogoClick}
-            className="flex items-center gap-3.5 cursor-pointer group shrink-0"
+            className="flex items-center gap-2 sm:gap-3.5 cursor-pointer group shrink-0 min-w-0"
             title="Ir a Inicio"
           >
-            <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-bordeaux-700 via-bordeaux-500 to-gold-400 p-0.5 shadow-lg shadow-gold-500/20 group-hover:scale-105 transition-transform">
+            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-gradient-to-tr from-bordeaux-700 via-bordeaux-500 to-gold-400 p-0.5 shadow-lg shadow-gold-500/20 group-hover:scale-105 transition-transform shrink-0">
               <div className="w-full h-full bg-dark-950 rounded-full flex items-center justify-center border border-gold-500/30">
-                <Crown className="w-5 h-5 text-gold-400" />
+                <Crown className="w-4 h-4 sm:w-5 sm:h-5 text-gold-400" />
               </div>
             </div>
-            <div>
-              <span className="font-sans font-extrabold text-xl tracking-widest text-white group-hover:text-gold-300 transition-colors">
+            <div className="min-w-0">
+              <span className="font-sans font-extrabold text-base sm:text-xl tracking-wider sm:tracking-widest text-white group-hover:text-gold-300 transition-colors block truncate">
                 YAKUZA <span className="text-gold-400">HOUSE</span>
               </span>
-              <p className="text-[9px] tracking-widest text-gold-500/80 uppercase font-sans">Club Privado & Boutique Fetish</p>
+              <p className="text-[8px] sm:text-[9px] tracking-wider sm:tracking-widest text-gold-500/80 uppercase font-sans truncate max-w-[150px] sm:max-w-none">Club Privado & Boutique Fetish</p>
             </div>
           </div>
 
