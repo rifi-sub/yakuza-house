@@ -138,6 +138,13 @@ export default function CheckoutModal({
   const [selectedPackaging, setSelectedPackaging] = useState(null);
   const [shippingMethods, setShippingMethods] = useState([]);
   const [selectedShipping, setSelectedShipping] = useState(null);
+  const [shippingCountry, setShippingCountry] = useState('ES');
+  const [shippingPostalCode, setShippingPostalCode] = useState('');
+  const [shippingCity, setShippingCity] = useState('');
+  const [shippingProvince, setShippingProvince] = useState('');
+  const [shippingAddress, setShippingAddress] = useState('');
+  const [shippingQuote, setShippingQuote] = useState(null);
+  const [calculatingShipping, setCalculatingShipping] = useState(false);
 
   // Contacto y Pago
   const defaultChannel = isSubscription && itemConfig.platform
@@ -241,8 +248,70 @@ export default function CheckoutModal({
   }
 
   const packagingPrice = requiresShipping && selectedPackaging ? selectedPackaging.price : 0;
-  const shippingPrice = requiresShipping && selectedShipping ? selectedShipping.price : 0;
+  const effectiveShippingOptions = (requiresShipping && shippingQuote?.options?.length > 0)
+    ? shippingQuote.options
+    : shippingMethods;
+  const shippingPrice = requiresShipping && selectedShipping
+    ? Number(selectedShipping.finalPrice ?? selectedShipping.price ?? 0)
+    : 0;
   const totalPrice = Math.round((mainPrice + extrasPrice + packagingPrice + shippingPrice) * 100) / 100;
+
+  // Cálculo automático de gastos de envío según destino, peso, dimensiones y subtotal
+  useEffect(() => {
+    if (!requiresShipping) return;
+    const subtotalForShipping = Math.round((mainPrice + extrasPrice + packagingPrice) * 100) / 100;
+    const timer = setTimeout(async () => {
+      setCalculatingShipping(true);
+      try {
+        const res = await fetch(`${API_BASE}/api/store/shipping/calculate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            destination: {
+              country: shippingCountry,
+              postalCode: shippingPostalCode,
+              city: shippingCity,
+              province: shippingProvince,
+              address: shippingAddress
+            },
+            itemId: item.id,
+            quantity: isPhysical ? quantity : 1,
+            subtotal: subtotalForShipping,
+            requiresShipping: true
+          })
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        setShippingQuote(data);
+        if (Array.isArray(data.options) && data.options.length > 0) {
+          setSelectedShipping(prev => {
+            if (prev && data.options.some(o => o.id === prev.id)) {
+              return data.options.find(o => o.id === prev.id);
+            }
+            return data.options.find(o => o.id === data.recommendedOptionId) || data.options[0];
+          });
+        }
+      } catch {
+        // Fallback silencioso a shippingMethods legacy
+      } finally {
+        setCalculatingShipping(false);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [
+    item.id,
+    requiresShipping,
+    isPhysical,
+    quantity,
+    mainPrice,
+    extrasPrice,
+    packagingPrice,
+    shippingCountry,
+    shippingPostalCode,
+    shippingCity,
+    shippingProvince,
+    shippingAddress
+  ]);
 
   const handleExtraQuantityChange = (extraId, delta, maxQty = 10) => {
     setSelectedExtras(prev => {
@@ -268,6 +337,11 @@ export default function CheckoutModal({
     }
     if (!acceptedTerms) {
       setErrorMessage('Debes marcar la casilla de aceptación de términos y condiciones para proceder con el pago.');
+      return;
+    }
+    const isDirectPhysicalShipping = requiresShipping && !selectedShipping?.isVinted && vintedPreference !== 'VINTED';
+    if (isDirectPhysicalShipping && (!shippingPostalCode.trim() || !shippingAddress.trim())) {
+      setErrorMessage('Por favor, indica el código postal y la dirección de entrega en el paso "Extras y Envío".');
       return;
     }
 
@@ -298,6 +372,12 @@ export default function CheckoutModal({
         extras: extrasArray,
         packagingOptionId: requiresShipping ? selectedPackaging?.id : null,
         shippingMethodId: requiresShipping ? selectedShipping?.id : null,
+        shippingRateId: requiresShipping ? selectedShipping?.id : null,
+        shippingCountry: requiresShipping ? shippingCountry : null,
+        shippingPostalCode: requiresShipping ? shippingPostalCode.trim() : null,
+        shippingCity: requiresShipping ? shippingCity.trim() : null,
+        shippingProvince: requiresShipping ? shippingProvince.trim() : null,
+        shippingAddress: requiresShipping ? shippingAddress.trim() : null,
         quantity: isPhysical ? quantity : 1,
         selectedVariant: isPhysical && selectedVariant ? selectedVariant : null,
         selectedDurationMinutes: isCustomMedia ? durationMinutes : null,
@@ -853,16 +933,107 @@ export default function CheckoutModal({
           {/* =============================================================== */}
           {requiresShipping && step === 2 && (
             <div className="space-y-6">
-              {/* Métodos de envío activos */}
-              {shippingMethods.length > 0 && (
-                <div className="space-y-3">
+              {/* Dirección de Entrega para Cálculo Automático */}
+              <div className="p-4 rounded-xl bg-dark-950/90 border border-gold-500/30 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-sans font-bold text-sm text-gold-300 uppercase tracking-wider flex items-center gap-2">
                     <Truck className="w-4 h-4" />
-                    Método de Envío Disponible
+                    Dirección de Entrega (Cálculo Automático)
                   </h3>
+                  {shippingQuote && (
+                    <span className="px-2 py-0.5 rounded bg-gold-500/15 border border-gold-500/30 text-[10px] font-mono text-gold-300">
+                      {shippingQuote.zoneLabel} · {((shippingQuote.metrics?.billableWeightGrams || 0) / 1000).toFixed(2)} kg
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-mono text-gray-400 mb-1">País de destino *</label>
+                    <select
+                      value={shippingCountry}
+                      onChange={e => setShippingCountry(e.target.value)}
+                      className="w-full bg-dark-900 border border-gray-700 rounded-lg px-3 py-2 text-white"
+                    >
+                      <option value="ES">España</option>
+                      <option value="PT">Portugal</option>
+                      <option value="FR">Francia</option>
+                      <option value="DE">Alemania</option>
+                      <option value="IT">Italia</option>
+                      <option value="NL">Países Bajos</option>
+                      <option value="BE">Bélgica</option>
+                      <option value="GB">Reino Unido</option>
+                      <option value="CH">Suiza</option>
+                      <option value="AD">Andorra</option>
+                      <option value="US">Estados Unidos</option>
+                      <option value="CA">Canadá</option>
+                      <option value="MX">México</option>
+                      <option value="OTHER">Otro país (Internacional)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-mono text-gray-400 mb-1">Código postal *</label>
+                    <input
+                      type="text"
+                      value={shippingPostalCode}
+                      onChange={e => setShippingPostalCode(e.target.value)}
+                      placeholder="Ej: 28001, 07001, 38001..."
+                      className="w-full bg-dark-900 border border-gray-700 rounded-lg px-3 py-2 text-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-mono text-gray-400 mb-1">Ciudad / Localidad</label>
+                    <input
+                      type="text"
+                      value={shippingCity}
+                      onChange={e => setShippingCity(e.target.value)}
+                      placeholder="Madrid"
+                      className="w-full bg-dark-900 border border-gray-700 rounded-lg px-3 py-2 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-mono text-gray-400 mb-1">Provincia / Región</label>
+                    <input
+                      type="text"
+                      value={shippingProvince}
+                      onChange={e => setShippingProvince(e.target.value)}
+                      placeholder="Comunidad de Madrid"
+                      className="w-full bg-dark-900 border border-gray-700 rounded-lg px-3 py-2 text-white"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-mono text-gray-400 mb-1">Dirección completa / Punto de recogida *</label>
+                  <input
+                    type="text"
+                    value={shippingAddress}
+                    onChange={e => setShippingAddress(e.target.value)}
+                    placeholder="Calle, número, piso, puerta (o deja nota si eliges Vinted)"
+                    className="w-full bg-dark-900 border border-gray-700 rounded-lg px-3 py-2 text-white"
+                  />
+                </div>
+              </div>
+
+              {/* Métodos de envío calculados */}
+              {effectiveShippingOptions.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-sans font-bold text-sm text-gold-300 uppercase tracking-wider flex items-center gap-2">
+                      <Truck className="w-4 h-4" />
+                      Tarifas de Envío Calculadas
+                    </h3>
+                    {calculatingShipping && (
+                      <span className="text-[10px] font-mono text-gray-400">Calculando...</span>
+                    )}
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {shippingMethods.map((sm) => {
+                    {effectiveShippingOptions.map((sm) => {
                       const active = selectedShipping?.id === sm.id;
+                      const optPrice = Number(sm.finalPrice ?? sm.price ?? 0);
                       return (
                         <button
                           type="button"
@@ -877,10 +1048,19 @@ export default function CheckoutModal({
                           <div>
                             <span className="font-bold text-xs block">{sm.name}</span>
                             {sm.estimatedTime && <span className="text-[10px] font-mono text-gray-400 block">Plazo: {sm.estimatedTime}</span>}
+                            {(sm.weightSurcharge > 0 || sm.oversizeSurcharge > 0 || sm.freeShippingRemaining) && (
+                              <span className="text-[10px] font-mono text-gold-300 block mt-0.5">
+                                {[
+                                  sm.weightSurcharge > 0 ? `+${sm.weightSurcharge.toFixed(2)}€ peso` : null,
+                                  sm.oversizeSurcharge > 0 ? `+${sm.oversizeSurcharge.toFixed(2)}€ tamaño` : null,
+                                  sm.freeShippingRemaining ? `Gratis +${sm.freeShippingRemaining.toFixed(2)}€` : null
+                                ].filter(Boolean).join(' · ')}
+                              </span>
+                            )}
                             {sm.description && <span className="text-[11px] text-gray-400 block mt-0.5">{sm.description}</span>}
                           </div>
                           <span className="font-mono font-bold text-sm text-gold-300 whitespace-nowrap">
-                            {sm.price > 0 ? `+${Number(sm.price).toFixed(2)}€` : 'Gratis'}
+                            {optPrice > 0 ? `+${optPrice.toFixed(2)}€` : 'Gratis'}
                           </span>
                         </button>
                       );
@@ -1071,6 +1251,36 @@ export default function CheckoutModal({
                   </span>
                 </span>
               </label>
+
+              {/* Resumen antes de pagar */}
+              {requiresShipping && (
+                <div className="p-3.5 rounded-xl bg-dark-950 border border-gold-500/30 text-xs font-mono space-y-1.5">
+                  <div className="flex justify-between text-gray-400">
+                    <span>Subtotal productos</span>
+                    <span className="text-white">{mainPrice.toFixed(2)}€</span>
+                  </div>
+                  {extrasPrice > 0 && (
+                    <div className="flex justify-between text-gray-400">
+                      <span>Extras</span>
+                      <span className="text-white">+{extrasPrice.toFixed(2)}€</span>
+                    </div>
+                  )}
+                  {packagingPrice > 0 && (
+                    <div className="flex justify-between text-gray-400">
+                      <span>Embalaje</span>
+                      <span className="text-white">+{packagingPrice.toFixed(2)}€</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-gray-400">
+                    <span>Envío ({selectedShipping?.name || 'Estándar'}{shippingQuote?.zoneLabel ? ` · ${shippingQuote.zoneLabel}` : ''})</span>
+                    <span className="text-gold-300 font-bold">{shippingPrice > 0 ? `+${shippingPrice.toFixed(2)}€` : 'Gratis'}</span>
+                  </div>
+                  <div className="flex justify-between text-sm text-gold-400 font-bold pt-1.5 border-t border-gray-800">
+                    <span>Total a pagar</span>
+                    <span>{totalPrice.toFixed(2)}€</span>
+                  </div>
+                </div>
+              )}
 
               {/* Métodos de Pago */}
               <div>

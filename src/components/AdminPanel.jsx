@@ -270,6 +270,10 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
     stock: 1,
     categoryId: '',
     featured: false,
+    weightGrams: '',
+    lengthCm: '',
+    widthCm: '',
+    heightCm: '',
     images: []
   });
   const [newImageUrl, setNewImageUrl] = useState('');
@@ -1740,6 +1744,10 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
                   categoryId: '',
                   featured: false,
                   active: true,
+                  weightGrams: '',
+                  lengthCm: '',
+                  widthCm: '',
+                  heightCm: '',
                   images: []
                 });
               }}
@@ -1827,6 +1835,10 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
                             categoryId: item.categoryId || '',
                             featured: Boolean(item.featured),
                             active: item.active !== false,
+                            weightGrams: item.weightGrams ?? '',
+                            lengthCm: item.lengthCm ?? '',
+                            widthCm: item.widthCm ?? '',
+                            heightCm: item.heightCm ?? '',
                             images: imageList
                           });
                         }}
@@ -3294,6 +3306,64 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
                 onChangeType={(nextType) => setItemForm({ ...itemForm, productType: nextType })}
                 onChangeConfig={(nextCfg) => setItemForm({ ...itemForm, purchaseConfig: nextCfg })}
               />
+
+              {/* Peso y Dimensiones para Cálculo Automático de Envío */}
+              {((itemForm.productType || 'PHYSICAL') === 'PHYSICAL' && itemForm.purchaseConfig?.requiresShipping !== false) || ((itemForm.productType || '') === 'SUBSCRIPTION' && itemForm.purchaseConfig?.requiresShipping === true) ? (
+                <div className="p-4 rounded-xl bg-dark-950 border border-gray-800 space-y-2.5 text-xs font-mono">
+                  <span className="text-gold-300 font-bold uppercase text-[11px] block">
+                    Peso y Dimensiones para Envío Automático (opcional)
+                  </span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <label className="text-gray-400">
+                      Peso (g)
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="300"
+                        value={itemForm.weightGrams ?? ''}
+                        onChange={e => setItemForm({ ...itemForm, weightGrams: e.target.value })}
+                        className="mt-1 w-full bg-dark-900 border border-gray-700 rounded px-2.5 py-1.5 text-white"
+                      />
+                    </label>
+                    <label className="text-gray-400">
+                      Largo (cm)
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        placeholder="25"
+                        value={itemForm.lengthCm ?? ''}
+                        onChange={e => setItemForm({ ...itemForm, lengthCm: e.target.value })}
+                        className="mt-1 w-full bg-dark-900 border border-gray-700 rounded px-2.5 py-1.5 text-white"
+                      />
+                    </label>
+                    <label className="text-gray-400">
+                      Ancho (cm)
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        placeholder="18"
+                        value={itemForm.widthCm ?? ''}
+                        onChange={e => setItemForm({ ...itemForm, widthCm: e.target.value })}
+                        className="mt-1 w-full bg-dark-900 border border-gray-700 rounded px-2.5 py-1.5 text-white"
+                      />
+                    </label>
+                    <label className="text-gray-400">
+                      Alto (cm)
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        placeholder="5"
+                        value={itemForm.heightCm ?? ''}
+                        onChange={e => setItemForm({ ...itemForm, heightCm: e.target.value })}
+                        className="mt-1 w-full bg-dark-900 border border-gray-700 rounded px-2.5 py-1.5 text-white"
+                      />
+                    </label>
+                  </div>
+                </div>
+              ) : null}
 
               {/* GESTIÓN DE MODALIDADES / TIERS EN BD (SOLO AL EDITAR) */}
               {editingItem?.id && (
