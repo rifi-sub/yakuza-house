@@ -1,6 +1,7 @@
-import React, { useState, useMemo } from 'react';
-import { X, ShoppingCart, ShieldAlert, Lock, Clock, Star, Play, ShoppingBag, Sparkles, Crown, Video, Headphones, CreditCard } from 'lucide-react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { X, ShoppingCart, ShieldAlert, Lock, Clock, Star, Play, ShoppingBag, Sparkles, Crown, Video, Headphones, CreditCard, Link2, Check, ArrowLeft } from 'lucide-react';
 import { resolveMediaUrl } from '../config';
+import { getProductPublicUrl, copyTextToClipboard } from '../utils/productLinks';
 
 function parseConfig(raw) {
   if (!raw) return {};
@@ -8,52 +9,23 @@ function parseConfig(raw) {
   try { return JSON.parse(raw); } catch { return {}; }
 }
 
-export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart, onPlayRoulette }) {
-  if (!item) return null;
-
-  const productType = (item.productType || 'PHYSICAL').toUpperCase();
-  const cfg = useMemo(() => parseConfig(item.purchaseConfig), [item.purchaseConfig]);
+export default function ItemDetailModal({ item, variant = 'modal', onClose, onBuyNow, onAddToCart, onPlayRoulette }) {
+  const isPage = variant === 'page';
+  const productType = (item?.productType || 'PHYSICAL').toUpperCase();
+  const cfg = useMemo(() => parseConfig(item?.purchaseConfig), [item?.purchaseConfig]);
   const requiresShipping = productType === 'PHYSICAL'
     ? cfg.requiresShipping !== false
     : (productType === 'SUBSCRIPTION' && Boolean(cfg.requiresShipping));
 
-  // Recopilar elementos multimedia (fotos y vídeos)
-  let mediaEntries = [];
-  if (Array.isArray(item.media) && item.media.length > 0) {
-    mediaEntries = item.media.map(m => ({
-      url: resolveMediaUrl(m.url),
-      type: (m.type || 'IMAGE').toUpperCase(),
-      altText: m.altText || item.name
-    }));
-  } else {
-    let imageList = [];
-    try {
-      imageList = typeof item.images === 'string' ? JSON.parse(item.images) : (item.images || []);
-    } catch {
-      imageList = [];
-    }
-    mediaEntries = imageList.map(url => ({
-      url: resolveMediaUrl(url),
-      type: url.match(/\.(mp4|webm|mov)$/i) ? 'VIDEO' : 'IMAGE',
-      altText: item.name
-    }));
-  }
-
-  if (mediaEntries.length === 0) {
-    mediaEntries = [{
-      url: 'https://images.unsplash.com/photo-1518895949257-7621c3c786d7?auto=format&fit=crop&w=1000&q=80',
-      type: 'IMAGE',
-      altText: item.name
-    }];
-  }
-
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [acceptedConditions, setAcceptedConditions] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
-  const currentMedia = mediaEntries[selectedIndex] || mediaEntries[0];
-  const isAvailable = item.status === 'AVAILABLE' || !item.status;
-  const reviews = item.reviews || [];
-  const activeReviews = reviews.filter(r => r.active !== false);
+  useEffect(() => {
+    setSelectedIndex(0);
+    setAcceptedConditions(false);
+    setCopiedLink(false);
+  }, [item?.id]);
 
   // Badges adaptados al tipo de producto y envío
   const badgeInfo = useMemo(() => {
@@ -121,9 +93,6 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart, 
     };
   }, [productType, requiresShipping, cfg.platform]);
 
-  const Icon1 = badgeInfo.icon1;
-  const Icon2 = badgeInfo.icon2;
-
   // Chips de vista previa de opciones configuradas
   const optionChips = useMemo(() => {
     const chips = [];
@@ -132,7 +101,7 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart, 
         chips.push(`${v.label} · ${Number(v.price).toFixed(0)}€`);
       });
     } else if (productType === 'CUSTOM_VIDEO' || productType === 'CUSTOM_AUDIO') {
-      const ppm = Number(cfg.pricePerMinute ?? item.basePrice ?? 15);
+      const ppm = Number(cfg.pricePerMinute ?? item?.basePrice ?? 15);
       const minM = Math.max(1, Number(cfg.minMinutes || 1));
       chips.push(`${ppm}€/min`);
       chips.push(`Mínimo ${minM} min`);
@@ -140,14 +109,14 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart, 
       const months = Array.isArray(cfg.allowedMonths) && cfg.allowedMonths.length > 0
         ? cfg.allowedMonths.map(Number)
         : (productType === 'BILL' ? [1, 3, 6, 12] : [1]);
-      const baseM = Number((productType === 'BILL' ? cfg.monthlyAmount : cfg.monthlyPrice) ?? item.basePrice ?? 0);
+      const baseM = Number((productType === 'BILL' ? cfg.monthlyAmount : cfg.monthlyPrice) ?? item?.basePrice ?? 0);
       months.forEach(m => {
         const override = cfg.monthPrices?.[String(m)];
         const val = override > 0 ? Number(override) : baseM * m;
         chips.push(`${m} ${m === 1 ? 'mes' : 'meses'} · ${Number(val).toFixed(0)}€`);
       });
     } else if (productType === 'ROULETTE') {
-      const sp = Number(cfg.spinPrice ?? item.basePrice ?? 5);
+      const sp = Number(cfg.spinPrice ?? item?.basePrice ?? 5);
       chips.push(`${sp}€ / tirada`);
       if (Array.isArray(cfg.segments) && cfg.segments.length > 0) {
         chips.push(`${cfg.segments.length} casillas`);
@@ -157,127 +126,205 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart, 
       }
     }
     return chips;
-  }, [productType, cfg, item.basePrice]);
+  }, [productType, cfg, item?.basePrice]);
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2 sm:p-6 overflow-y-auto bg-black/85 backdrop-blur-md">
-      <div className="relative w-full max-w-4xl glass-modal rounded-2xl overflow-hidden text-gray-100 shadow-2xl my-auto max-h-[92dvh] overflow-y-auto">
-        
-        {/* Close Button */}
+  if (!item) return null;
+
+  // Recopilar elementos multimedia (fotos y vídeos)
+  let mediaEntries = [];
+  if (Array.isArray(item.media) && item.media.length > 0) {
+    mediaEntries = item.media.map(m => ({
+      url: resolveMediaUrl(m.url),
+      type: (m.type || 'IMAGE').toUpperCase(),
+      altText: m.altText || item.name
+    }));
+  } else {
+    let imageList = [];
+    try {
+      imageList = typeof item.images === 'string' ? JSON.parse(item.images) : (item.images || []);
+    } catch {
+      imageList = [];
+    }
+    mediaEntries = imageList.map(url => ({
+      url: resolveMediaUrl(url),
+      type: url.match(/\.(mp4|webm|mov)$/i) ? 'VIDEO' : 'IMAGE',
+      altText: item.name
+    }));
+  }
+
+  if (mediaEntries.length === 0) {
+    mediaEntries = [{
+      url: 'https://images.unsplash.com/photo-1518895949257-7621c3c786d7?auto=format&fit=crop&w=1000&q=80',
+      type: 'IMAGE',
+      altText: item.name
+    }];
+  }
+
+  const currentMedia = mediaEntries[selectedIndex] || mediaEntries[0];
+  const isAvailable = item.status === 'AVAILABLE' || !item.status;
+  const reviews = item.reviews || [];
+  const activeReviews = reviews.filter(r => r.active !== false);
+
+  const Icon1 = badgeInfo.icon1;
+  const Icon2 = badgeInfo.icon2;
+
+  const handleCopyLink = async () => {
+    const url = getProductPublicUrl(item);
+    const ok = await copyTextToClipboard(url);
+    if (ok) {
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2200);
+    } else {
+      window.prompt('Copia este enlace del artículo:', url);
+    }
+  };
+
+  const copyButton = (
+    <button
+      type="button"
+      onClick={handleCopyLink}
+      className={`inline-flex items-center gap-1.5 py-2 px-3 rounded-xl border text-xs font-mono font-semibold transition-all ${
+        copiedLink
+          ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+          : 'bg-dark-950/80 border-gold-500/35 text-gold-300 hover:border-gold-400 hover:bg-gold-500/10'
+      }`}
+      title="Copiar enlace permanente de este artículo"
+    >
+      {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+      <span>{copiedLink ? 'Enlace copiado' : 'Copiar enlace'}</span>
+    </button>
+  );
+
+  const cardBody = (
+    <div className={isPage
+      ? 'relative w-full legibility-shield border border-gold-500/30 rounded-2xl overflow-hidden text-gray-100 shadow-2xl'
+      : 'relative w-full max-w-4xl glass-modal rounded-2xl overflow-hidden text-gray-100 shadow-2xl my-auto max-h-[92dvh] overflow-y-auto'}
+    >
+      {/* Close Button (modal only) */}
+      {!isPage && (
         <button
           onClick={onClose}
           className="absolute top-3 right-3 sm:top-4 sm:right-4 z-20 p-2 rounded-full bg-dark-900/90 border border-gray-700 text-gray-400 hover:text-white transition-colors"
         >
           <X className="w-5 h-5" />
         </button>
+      )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-0">
-          
-          {/* Left Column: Multimedia Gallery */}
-          <div className="p-5 sm:p-6 bg-dark-900/60 border-b md:border-b-0 md:border-r border-gray-800/80 flex flex-col">
-            <div className="relative rounded-xl overflow-hidden bg-dark-800 border border-gray-800 mb-4 flex items-center justify-center min-h-[200px] max-h-[380px]">
-              {currentMedia.type === 'VIDEO' ? (
-                <video
-                  src={currentMedia.url}
-                  controls
-                  autoPlay
-                  muted
-                  loop
-                  className="w-full h-full object-contain bg-black"
-                />
-              ) : (
-                <img
-                  src={currentMedia.url}
-                  alt={currentMedia.altText || item.name}
-                  className="w-full h-auto max-h-[380px] object-contain"
-                />
-              )}
-              <div className="absolute top-3 left-3 bg-crimson-600/90 text-white font-mono text-xs font-bold px-3 py-1 rounded shadow">
-                {item.code}
-              </div>
-            </div>
-
-            {/* Thumbnail Carousel */}
-            {mediaEntries.length > 1 && (
-              <div className="flex gap-2 overflow-x-auto pb-2 no-scrollbar">
-                {mediaEntries.map((media, idx) => (
-                  <button
-                    key={idx}
-                    onClick={() => setSelectedIndex(idx)}
-                    className={`relative w-16 h-16 rounded-lg overflow-hidden border-2 transition-all flex-shrink-0 bg-black ${
-                      selectedIndex === idx ? 'border-crimson-500 scale-105' : 'border-gray-800 opacity-60 hover:opacity-100'
-                    }`}
-                  >
-                    {media.type === 'VIDEO' ? (
-                      <>
-                        <video src={media.url} muted className="w-full h-full object-cover" />
-                        <div className="absolute inset-0 flex items-center justify-center bg-black/40">
-                          <Play className="w-4 h-4 text-white fill-white" />
-                        </div>
-                      </>
-                    ) : (
-                      <img src={media.url} alt="" className="w-full h-full object-cover" />
-                    )}
-                  </button>
-                ))}
-              </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-0">
+        {/* Left Column: Multimedia Gallery */}
+        <div className="p-5 sm:p-6 bg-dark-900/60 border-b md:border-b-0 md:border-r border-gray-800/80 flex flex-col">
+          <div className={`relative rounded-xl overflow-hidden bg-dark-800 border border-gray-800 mb-4 flex items-center justify-center min-h-[200px] ${isPage ? 'max-h-[520px]' : 'max-h-[380px]'}`}>
+            {currentMedia.type === 'VIDEO' ? (
+              <video
+                src={currentMedia.url}
+                controls
+                autoPlay
+                muted
+                loop
+                className="w-full h-full object-contain bg-black"
+              />
+            ) : (
+              <img
+                src={currentMedia.url}
+                alt={currentMedia.altText || item.name}
+                className={`w-full h-auto ${isPage ? 'max-h-[520px]' : 'max-h-[380px]'} object-contain`}
+              />
             )}
-
-            <div className="mt-auto pt-4 border-t border-gray-800 text-xs text-gray-400 space-y-2 font-mono">
-              <div className="flex items-center gap-2">
-                <Icon1 className="w-4 h-4 text-gold-400 shrink-0" />
-                <span>{badgeInfo.text1}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Icon2 className="w-4 h-4 text-crimson-400 shrink-0" />
-                <span>{badgeInfo.text2}</span>
-              </div>
+            <div className="absolute top-3 left-3 bg-crimson-600/90 text-white font-mono text-xs font-bold px-3 py-1 rounded shadow">
+              {item.code}
             </div>
           </div>
 
-          {/* Right Column: Details & Reviews */}
-          <div className="p-5 sm:p-8 flex flex-col justify-between md:max-h-[88dvh] md:overflow-y-auto">
-            <div>
-              <div className="flex items-start justify-between gap-4 mb-3 pr-8 md:pr-0">
-                <div>
-                  {item.category && (
-                    <span className="text-xs font-mono text-gold-400 uppercase tracking-widest block mb-1">
-                      {item.category.name}
-                    </span>
+          {/* Thumbnail Carousel */}
+          {mediaEntries.length > 1 && (
+            <div className="flex gap-2 overflow-x-auto pb-2 no-scrollbar">
+              {mediaEntries.map((media, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => setSelectedIndex(idx)}
+                  className={`relative w-16 h-16 rounded-lg overflow-hidden border-2 transition-all flex-shrink-0 bg-black ${
+                    selectedIndex === idx ? 'border-crimson-500 scale-105' : 'border-gray-800 opacity-60 hover:opacity-100'
+                  }`}
+                >
+                  {media.type === 'VIDEO' ? (
+                    <>
+                      <video src={media.url} muted className="w-full h-full object-cover" />
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/40">
+                        <Play className="w-4 h-4 text-white fill-white" />
+                      </div>
+                    </>
+                  ) : (
+                    <img src={media.url} alt="" className="w-full h-full object-cover" />
                   )}
-                  <h2 className="font-sans font-extrabold text-xl sm:text-2xl text-white">{item.name}</h2>
-                </div>
-                <div className="text-right shrink-0">
-                  <span className="text-xs text-gray-400 font-mono block">
-                    {productType === 'ROULETTE' ? 'Tirada desde' :
-                     (productType === 'CUSTOM_VIDEO' || productType === 'CUSTOM_AUDIO') ? 'Tarifa/min' :
-                     'Precio base'}
-                  </span>
-                  <span className="font-sans font-black text-2xl text-gold-400">{item.basePrice}€</span>
-                </div>
-              </div>
+                </button>
+              ))}
+            </div>
+          )}
 
-              {/* Status & Rating Header */}
-              <div className="flex flex-wrap items-center gap-2 mb-4">
-                {isAvailable ? (
-                  <span className="inline-flex items-center gap-1.5 bg-emerald-500/10 text-emerald-400 text-xs font-mono px-3 py-1 rounded-full border border-emerald-500/30">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    Disponible para pedido inmediato
+          <div className="mt-auto pt-4 border-t border-gray-800 text-xs text-gray-400 space-y-2 font-mono">
+            <div className="flex items-center gap-2">
+              <Icon1 className="w-4 h-4 text-gold-400 shrink-0" />
+              <span>{badgeInfo.text1}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Icon2 className="w-4 h-4 text-crimson-400 shrink-0" />
+              <span>{badgeInfo.text2}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Column: Details & Reviews */}
+        <div className={isPage
+          ? 'p-5 sm:p-8 flex flex-col justify-between'
+          : 'p-5 sm:p-8 flex flex-col justify-between md:max-h-[88dvh] md:overflow-y-auto'}
+        >
+          <div>
+            <div className={`flex items-start justify-between gap-4 mb-3 ${!isPage ? 'pr-8 md:pr-0' : ''}`}>
+              <div>
+                {item.category && (
+                  <span className="text-xs font-mono text-gold-400 uppercase tracking-widest block mb-1">
+                    {item.category.name}
                   </span>
+                )}
+                {isPage ? (
+                  <h1 className="font-sans font-extrabold text-2xl sm:text-3xl text-white">{item.name}</h1>
                 ) : (
-                  <span className="inline-flex items-center gap-1.5 bg-amber-500/10 text-amber-400 text-xs font-mono px-3 py-1 rounded-full border border-amber-500/30">
-                    {item.status === 'RESERVED' ? 'Reservado' : 'Agotado'}
-                  </span>
-                )}
-
-                {item.reviewCount > 0 && (
-                  <div className="flex items-center gap-1 text-xs font-mono bg-gold-500/10 px-3 py-1 rounded-full border border-gold-500/20 text-gold-400">
-                    <Star className="w-3.5 h-3.5 fill-gold-400" />
-                    <span className="font-bold">{item.averageRating.toFixed(1)}</span>
-                    <span className="text-gray-400 text-[10px]">({item.reviewCount} valoraciones)</span>
-                  </div>
+                  <h2 className="font-sans font-extrabold text-xl sm:text-2xl text-white">{item.name}</h2>
                 )}
               </div>
+              <div className="text-right shrink-0">
+                <span className="text-xs text-gray-400 font-mono block">
+                  {productType === 'ROULETTE' ? 'Tirada desde' :
+                   (productType === 'CUSTOM_VIDEO' || productType === 'CUSTOM_AUDIO') ? 'Tarifa/min' :
+                   'Precio base'}
+                </span>
+                <span className="font-sans font-black text-2xl text-gold-400">{item.basePrice}€</span>
+              </div>
+            </div>
+
+            {/* Status, Rating & Copy Link Header */}
+            <div className="flex flex-wrap items-center gap-2 mb-4">
+              {isAvailable ? (
+                <span className="inline-flex items-center gap-1.5 bg-emerald-500/10 text-emerald-400 text-xs font-mono px-3 py-1 rounded-full border border-emerald-500/30">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  Disponible para pedido inmediato
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 bg-amber-500/10 text-amber-400 text-xs font-mono px-3 py-1 rounded-full border border-amber-500/30">
+                  {item.status === 'RESERVED' ? 'Reservado' : 'Agotado'}
+                </span>
+              )}
+
+              {item.reviewCount > 0 && (
+                <div className="flex items-center gap-1 text-xs font-mono bg-gold-500/10 px-3 py-1 rounded-full border border-gold-500/20 text-gold-400">
+                  <Star className="w-3.5 h-3.5 fill-gold-400" />
+                  <span className="font-bold">{item.averageRating.toFixed(1)}</span>
+                  <span className="text-gray-400 text-[10px]">({item.reviewCount} valoraciones)</span>
+                </div>
+              )}
+
+              {!isPage && copyButton}
+            </div>
 
               {/* Preview Chips de opciones configuradas */}
               {optionChips.length > 0 && (
@@ -402,7 +449,7 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart, 
                 <button
                   type="button"
                   onClick={() => {
-                    onClose();
+                    if (!isPage) onClose();
                     onPlayRoulette(item);
                   }}
                   className="py-3 px-4 rounded-xl bg-gradient-to-r from-bordeaux-700 to-gold-600 hover:from-bordeaux-600 hover:to-gold-500 text-white font-sans font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-lg border border-gold-400/50"
@@ -457,6 +504,30 @@ export default function ItemDetailModal({ item, onClose, onBuyNow, onAddToCart, 
         </div>
 
       </div>
+  );
+
+  if (isPage) {
+    return (
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex items-center gap-2 py-2 px-3.5 rounded-xl bg-dark-950/80 border border-gold-500/30 text-gold-300 hover:border-gold-400 hover:text-white text-xs font-mono uppercase tracking-wider transition-all"
+          >
+            <ArrowLeft className="w-4 h-4 text-gold-400" />
+            <span>Volver a la tienda</span>
+          </button>
+          {copyButton}
+        </div>
+        {cardBody}
+      </section>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2 sm:p-6 overflow-y-auto bg-black/85 backdrop-blur-md">
+      {cardBody}
     </div>
   );
 }

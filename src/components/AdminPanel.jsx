@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Package, Plus, Edit, Trash2, Eye, EyeOff, ShieldAlert, Sparkles, RefreshCw, CheckCircle, Clock, Filter, Lock, Save, Copy, Upload, Image as ImageIcon, X, Heart, Crown, Users, Castle, BookOpen, Inbox, ShoppingBag, Gift, MessageSquare, Trophy, Truck, DollarSign, TrendingUp, Search } from 'lucide-react';
+import { Package, Plus, Edit, Trash2, Eye, EyeOff, ShieldAlert, Sparkles, RefreshCw, CheckCircle, Clock, Filter, Lock, Save, Copy, Upload, Image as ImageIcon, X, Heart, Crown, Users, Castle, BookOpen, Inbox, ShoppingBag, Gift, MessageSquare, Trophy, Truck, DollarSign, TrendingUp, Search, Link2, Check, ExternalLink } from 'lucide-react';
 import { API_BASE, resolveMediaUrl, safeFetchJson } from '../config';
+import { getProductPublicUrl, copyTextToClipboard } from '../utils/productLinks';
 import princessVideo from '../princess-yakuza.mp4';
 import { MediaPickerModal } from './MediaPickerModal';
 import { KingdomCrmView } from './kingdom/KingdomCrmView';
@@ -278,6 +279,20 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
   });
   const [newImageUrl, setNewImageUrl] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [copiedItemId, setCopiedItemId] = useState(null);
+
+  const handleCopyItemLink = async (item, key) => {
+    const url = getProductPublicUrl(item);
+    const ok = await copyTextToClipboard(url);
+    if (ok) {
+      setCopiedItemId(key);
+      window.setTimeout(() => {
+        setCopiedItemId((prev) => (prev === key ? null : prev));
+      }, 2200);
+    } else {
+      window.prompt('Copia este enlace del artículo:', url);
+    }
+  };
 
   // Edit Extra Modal State
   const [editingExtra, setEditingExtra] = useState(null);
@@ -1801,9 +1816,18 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
                     <p className="text-xs text-gray-400 line-clamp-2 mt-1">{item.description}</p>
                   </div>
 
-                  <div className="pt-3 border-t border-gray-800 flex justify-between items-center">
+                  <div className="pt-3 border-t border-gray-800 flex flex-wrap justify-between items-center gap-2">
                     <span className="text-[10px] font-mono text-gray-500">Stock: {item.stock}</span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyItemLink(item, `card-${item.id}`)}
+                        className={`py-1.5 px-2.5 rounded-lg border text-xs font-mono flex items-center gap-1 transition-colors ${copiedItemId === `card-${item.id}` ? 'bg-emerald-950/40 border-emerald-700/50 text-emerald-300' : 'bg-dark-900 border-gold-500/30 text-gold-300 hover:border-gold-400 hover:bg-gold-500/10'}`}
+                        title="Copiar enlace permanente del artículo"
+                      >
+                        {copiedItemId === `card-${item.id}` ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+                        <span>{copiedItemId === `card-${item.id}` ? 'Copiado' : 'Copiar enlace'}</span>
+                      </button>
                       <button
                         onClick={() => handleToggleItemActive(item)}
                         className={`py-1.5 px-2.5 rounded-lg border text-xs font-mono flex items-center gap-1 transition-colors ${item.active !== false ? 'bg-emerald-950/40 border-emerald-700/50 text-emerald-300 hover:bg-emerald-900/60' : 'bg-red-950/40 border-red-700/50 text-red-300 hover:bg-red-900/60'}`}
@@ -3218,6 +3242,40 @@ export default function AdminPanel({ onBackToStore, onRefreshData }) {
             <h3 className="font-sans font-bold text-lg text-white mb-4">
               {editingItem?.id ? 'Editar Artículo y Fotos' : 'Crear Nuevo Artículo'}
             </h3>
+
+            {editingItem?.id && (editingItem?.slug || editingItem?.id) && (
+              <div className="mb-4 p-3 rounded-xl bg-dark-950 border border-gold-500/30 space-y-2">
+                <span className="block text-[10px] font-mono font-bold uppercase tracking-wider text-gold-400">
+                  Enlace permanente del artículo
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={getProductPublicUrl(editingItem)}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="flex-1 min-w-[200px] bg-dark-900 border border-gray-800 rounded-lg px-3 py-1.5 text-xs font-mono text-gray-300"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleCopyItemLink(editingItem, `modal-${editingItem.id}`)}
+                    className={`py-1.5 px-3 rounded-lg border text-xs font-mono font-semibold flex items-center gap-1.5 transition-colors ${copiedItemId === `modal-${editingItem.id}` ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300' : 'bg-gold-500/15 border-gold-500/40 text-gold-300 hover:bg-gold-500/25'}`}
+                  >
+                    {copiedItemId === `modal-${editingItem.id}` ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+                    <span>{copiedItemId === `modal-${editingItem.id}` ? 'Copiado' : 'Copiar enlace'}</span>
+                  </button>
+                  <a
+                    href={getProductPublicUrl(editingItem)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="py-1.5 px-3 rounded-lg border border-gray-700 bg-dark-900 text-xs font-mono text-gray-200 hover:border-gold-400 hover:text-gold-300 flex items-center gap-1.5 transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Abrir</span>
+                  </a>
+                </div>
+              </div>
+            )}
 
             <form onSubmit={handleSaveItem} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -4,6 +4,8 @@ import Header from './components/Header';
 import Footer from './components/Footer';
 import ItemCard from './components/ItemCard';
 import ItemDetailModal from './components/ItemDetailModal';
+import ProductDetailPage from './components/ProductDetailPage';
+import { getProductPublicPath } from './utils/productLinks';
 import CheckoutModal from './components/CheckoutModal';
 import OrderConfirmation from './components/OrderConfirmation';
 import AdminPanel from './components/AdminPanel';
@@ -166,6 +168,12 @@ export default function App() {
     setCartItems(prev => prev.filter(i => i.item.id !== itemId));
   };
 
+  const handleOpenItemDetail = (item) => {
+    if (!item) return;
+    setSelectedDetailItem(null);
+    navigate(getProductPublicPath(item), { state: { item, from: location.pathname } });
+  };
+
   const handleBuyNow = (item) => {
     setSelectedDetailItem(null);
     setCheckoutSpinResult(item?._spinResult || null);
@@ -199,7 +207,7 @@ export default function App() {
   // Determinar activeTab para Header legacy o sincronía
   const getActiveTab = () => {
     if (location.pathname.startsWith('/admin')) return 'admin';
-    if (location.pathname.startsWith('/tienda') || location.pathname.startsWith('/catalogo')) return 'fetish';
+    if (location.pathname.startsWith('/tienda') || location.pathname.startsWith('/catalogo') || location.pathname.startsWith('/producto')) return 'fetish';
     if (location.pathname.startsWith('/findreamland')) return 'findreamland';
     if (location.pathname.startsWith('/princess')) return 'princess';
     if (location.pathname.startsWith('/sorteo') || location.pathname.startsWith('/giveaway')) return 'giveaway';
@@ -413,7 +421,7 @@ export default function App() {
                           key={item.id}
                           item={item}
                           onBuyNow={handleBuyNow}
-                          onViewDetails={setSelectedDetailItem}
+                          onViewDetails={handleOpenItemDetail}
                           onAddToCart={handleAddToCart}
                           onPlayRoulette={setActiveRouletteItem}
                         />
@@ -507,7 +515,7 @@ export default function App() {
                   embedded={true}
                   items={items}
                   currentMember={currentMember}
-                  onViewDetails={setSelectedDetailItem}
+                  onViewDetails={handleOpenItemDetail}
                   onBuyNow={handleBuyNow}
                   onAddToCart={handleAddToCart}
                   onCheckoutSpin={handleCheckoutFromRoulette}
@@ -543,7 +551,7 @@ export default function App() {
                         key={item.id}
                         item={item}
                         onBuyNow={handleBuyNow}
-                        onViewDetails={setSelectedDetailItem}
+                        onViewDetails={handleOpenItemDetail}
                         onAddToCart={handleAddToCart}
                         onPlayRoulette={setActiveRouletteItem}
                       />
@@ -555,12 +563,30 @@ export default function App() {
             </section>
           } />
 
+          {/* 2b. FICHA INDIVIDUAL PERMANENTE DE PRODUCTO */}
+          <Route path="/producto/:slug" element={
+            <ProductDetailPage
+              items={items}
+              onBuyNow={handleBuyNow}
+              onAddToCart={handleAddToCart}
+              onPlayRoulette={setActiveRouletteItem}
+            />
+          } />
+          <Route path="/tienda/:slug" element={
+            <ProductDetailPage
+              items={items}
+              onBuyNow={handleBuyNow}
+              onAddToCart={handleAddToCart}
+              onPlayRoulette={setActiveRouletteItem}
+            />
+          } />
+
           {/* 3. FINDREAMLAND */}
           <Route path="/findreamland" element={
             <FindreamlandSection
               items={items}
               currentMember={currentMember}
-              onViewDetails={setSelectedDetailItem}
+              onViewDetails={handleOpenItemDetail}
               onBuyNow={handleBuyNow}
               onAddToCart={handleAddToCart}
               onCheckoutSpin={handleCheckoutFromRoulette}
@@ -585,7 +611,7 @@ export default function App() {
               launch={launch}
               onBackToStore={() => navigate('/tienda')}
               onBuyNow={handleBuyNow}
-              onViewDetails={setSelectedDetailItem}
+              onViewDetails={handleOpenItemDetail}
               onAddToCart={handleAddToCart}
               onOrderComplete={handleOrderComplete}
               onRefreshLaunch={fetchStoreData}
@@ -657,7 +683,7 @@ export default function App() {
       )}
 
       {/* Ruleta FinDreamland Modal (cuando se abre desde Tienda, Home o ItemDetailModal fuera de FindreamlandSection) */}
-      {activeRouletteItem && location.pathname !== '/findreamland' && selectedCategory !== 'findreamland' && (
+      {activeRouletteItem && location.pathname !== '/findreamland' && !(location.pathname === '/tienda' && selectedCategory === 'findreamland') && (
         <FindreamlandRouletteModal
           item={activeRouletteItem}
           currentMember={currentMember}
